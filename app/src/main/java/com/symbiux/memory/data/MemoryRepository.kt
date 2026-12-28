@@ -1,0 +1,262 @@
+package com.symbiux.memory.data
+
+import com.symbiux.memory.data.db.AlbumDao
+import com.symbiux.memory.data.db.AlbumEntity
+import com.symbiux.memory.data.db.AlbumMediaEntity
+import com.symbiux.memory.data.db.AppPreferenceEntity
+import com.symbiux.memory.data.db.DbCheckEntryEntity
+import com.symbiux.memory.data.db.FavouriteDao
+import com.symbiux.memory.data.db.FavouriteEntity
+import com.symbiux.memory.data.db.MediaPlaceDao
+import com.symbiux.memory.data.db.MediaPlaceEntity
+import com.symbiux.memory.data.db.MemoryCoreDao
+import com.symbiux.memory.data.db.TrashDao
+import com.symbiux.memory.data.db.TrashItemEntity
+import com.symbiux.memory.data.media.MediaItem
+import com.symbiux.memory.ui.theme.AccentOption
+import com.symbiux.memory.ui.theme.CustomizeSettings
+import com.symbiux.memory.ui.theme.ThemeMode
+import com.symbiux.memory.ui.theme.TileCornerStyle
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+
+// Keeps all reads and writes behind a clean repository so screens never touch Room directly.
+class MemoryRepository(
+    private val dao: MemoryCoreDao,
+    private val favouriteDao: FavouriteDao,
+    private val albumDao: AlbumDao? = null,
+    private val mediaPlaceDao: MediaPlaceDao? = null,
+    val trashDao: TrashDao? = null
+) {
+    val themeMode: Flow<ThemeMode> = dao.observePreference(KEY_THEME_MODE).map { ThemeMode.fromKey(it) }
+    val accentOption: Flow<AccentOption> = dao.observePreference(KEY_ACCENT).map { AccentOption.fromKey(it) }
+    val photosPerRow: Flow<Int> = dao.observePreference(KEY_PHOTOS_PER_ROW)
+        .map { it?.toIntOrNull()?.coerceIn(2, 5) ?: 3 }
+    val cornerStyle: Flow<TileCornerStyle> = dao.observePreference(KEY_CORNER_STYLE)
+        .map { TileCornerStyle.fromKey(it) }
+    val showPlaceNames: Flow<Boolean> = dao.observePreference(KEY_SHOW_PLACE_NAMES)
+        .map { it != "false" }
+    val showVideoLength: Flow<Boolean> = dao.observePreference(KEY_SHOW_VIDEO_LENGTH)
+        .map { it != "false" }
+
+    val customizeSettings: Flow<CustomizeSettings> = combine(
+        themeMode,
+        accentOption,
+        photosPerRow,
+        cornerStyle,
+        showPlaceNames
+    ) { theme, accent, cols, corners, showPlaces ->
+        CustomizeSettings(
+            themeMode = theme,
+            accentOption = accent,
+            photosPerRow = cols,
+            cornerStyle = corners,
+            showPlaceNames = showPlaces
+        )
+    }.combine(showVideoLength) { partial, showLength ->
+        partial.copy(showVideoLength = showLength)
+    }
+
+    val testNote: Flow<String> = dao.observePreference(KEY_TEST_NOTE).map { it.orEmpty() }
+    val checkEntryCount: Flow<Int> = dao.observeCheckCount()
+
+    // First-time guide persistence so closing midway resumes at the same step
+    // and completing the guide keeps it hidden across restarts and updates.
+    val onboardingCompleted: Flow<Boolean> = dao.observePreference(KEY_ONBOARDING_COMPLETED)
+        .map { it == "true" }
+    val onboardingStep: Flow<Int> = dao.observePreference(KEY_ONBOARDING_STEP)
+        .map { it?.toIntOrNull()?.coerceAtLeast(0) ?: 0 }
+
+    // Set of MediaStore IDs marked as favourites in Memory's own encrypted database.
+    val favouriteIds: Flow<Set<Long>> = favouriteDao.observeFavouriteIds().map { it.toSet() }
+
+    // Custom albums and their item mappings.
+    val customAlbums: Flow<List<AlbumEntity>> = albumDao?.observeAlbums() ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    val albumMediaLinks: Flow<List<AlbumMediaEntity>> = albumDao?.observeAllAlbumMedia() ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
+    // Offline place names resolved from photo GPS EXIF tags.
+    val placeNamesByMediaId: Flow<Map<Long, String>> = mediaPlaceDao?.observeAllPlaces()
+        ?.map { list -> list.associate { it.mediaId to it.cityName } }
+        ?: kotlinx.coroutines.flow.flowOf(emptyMap())
+
+    // Items resting safely in Memory's 60-day Trash.
+    val activeTrashItems: Flow<List<TrashItemEntity>> = trashDao?.observeActiveTrash()
+        ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
+    suspend fun getThemeMode(): ThemeMode = ThemeMode.fromKey(dao.getPreference(KEY_THEME_MODE))
+    suspend fun getAccentOption(): AccentOption = AccentOption.fromKey(dao.getPreference(KEY_ACCENT))
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        dao.putPreference(AppPreferenceEntity(KEY_THEME_MODE, mode.storageKey, System.currentTimeMillis()))
+    }
+
+    suspend fun setAccentOption(accent: AccentOption) {
+        dao.putPreference(AppPreferenceEntity(KEY_ACCENT, accent.storageKey, System.currentTimeMillis()))
+    }
+
+    suspend fun setPhotosPerRow(columns: Int) {
+        dao.putPreference(AppPreferenceEntity(KEY_PHOTOS_PER_ROW, columns.coerceIn(2, 5).toString(), System.currentTimeMillis()))
+    }
+
+    suspend fun setCornerStyle(style: TileCornerStyle) {
+        dao.putPreference(AppPreferenceEntity(KEY_CORNER_STYLE, style.storageKey, System.currentTimeMillis()))
+    }
+
+    suspend fun setShowPlaceNames(show: Boolean) {
+        dao.putPreference(AppPreferenceEntity(KEY_SHOW_PLACE_NAMES, show.toString(), System.currentTimeMillis()))
+    }
+
+    suspend fun setShowVideoLength(show: Boolean) {
+        dao.putPreference(AppPreferenceEntity(KEY_SHOW_VIDEO_LENGTH, show.toString(), System.currentTimeMillis()))
+    }
+
+    suspend fun resetCustomizeSettings() {
+        val now = System.currentTimeMillis()
+        dao.putPreference(AppPreferenceEntity(KEY_THEME_MODE, ThemeMode.SYSTEM.storageKey, now))
+        dao.putPreference(AppPreferenceEntity(KEY_ACCENT, AccentOption.COBALT.storageKey, now))
+        dao.putPreference(AppPreferenceEntity(KEY_PHOTOS_PER_ROW, "3", now))
+        dao.putPreference(AppPreferenceEntity(KEY_CORNER_STYLE, TileCornerStyle.ROUND.storageKey, now))
+        dao.putPreference(AppPreferenceEntity(KEY_SHOW_PLACE_NAMES, "true", now))
+        dao.putPreference(AppPreferenceEntity(KEY_SHOW_VIDEO_LENGTH, "true", now))
+    }
+
+    suspend fun saveTestNote(note: String) {
+        val cleaned = note.trim()
+        if (cleaned.isEmpty()) {
+            dao.deletePreference(KEY_TEST_NOTE)
+        } else {
+            dao.putPreference(AppPreferenceEntity(KEY_TEST_NOTE, cleaned, System.currentTimeMillis()))
+            dao.insertCheckEntry(DbCheckEntryEntity(label = "note_saved", createdAtMillis = System.currentTimeMillis()))
+        }
+    }
+
+    suspend fun setOnboardingStep(step: Int) {
+        dao.putPreference(
+            AppPreferenceEntity(
+                KEY_ONBOARDING_STEP,
+                step.coerceAtLeast(0).toString(),
+                System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun completeOnboarding() {
+        val now = System.currentTimeMillis()
+        dao.putPreference(AppPreferenceEntity(KEY_ONBOARDING_COMPLETED, "true", now))
+        dao.putPreference(AppPreferenceEntity(KEY_ONBOARDING_VERSION, CURRENT_GUIDE_VERSION.toString(), now))
+    }
+
+    suspend fun setFavourite(mediaId: Long, contentUri: String, favourite: Boolean) {
+        if (favourite) {
+            favouriteDao.insertFavourite(
+                FavouriteEntity(
+                    mediaId = mediaId,
+                    contentUri = contentUri,
+                    addedAtMillis = System.currentTimeMillis()
+                )
+            )
+        } else {
+            favouriteDao.deleteFavourite(mediaId)
+        }
+    }
+
+    suspend fun setFavouritesBulk(items: List<MediaItem>, favourite: Boolean) {
+        val now = System.currentTimeMillis()
+        items.forEach { item ->
+            if (favourite) {
+                favouriteDao.insertFavourite(FavouriteEntity(item.id, item.uri.toString(), now))
+            } else {
+                favouriteDao.deleteFavourite(item.id)
+            }
+        }
+    }
+
+    // --- Custom albums ---
+
+    suspend fun createAlbum(name: String): Long? {
+        val cleaned = name.trim()
+        if (cleaned.isEmpty()) return null
+        val dao = albumDao ?: return null
+        val nextOrder = dao.maxSortOrder() + 1
+        return dao.insertAlbum(
+            AlbumEntity(
+                name = cleaned,
+                sortOrder = nextOrder,
+                createdAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun renameAlbum(albumId: Long, newName: String) {
+        val cleaned = newName.trim()
+        if (cleaned.isEmpty()) return
+        albumDao?.renameAlbum(albumId, cleaned)
+    }
+
+    // Deletes only the album entry and its links; never deletes any photo or video.
+    suspend fun deleteAlbum(albumId: Long) {
+        val dao = albumDao ?: return
+        dao.clearAlbumMedia(albumId)
+        dao.deleteAlbum(albumId)
+    }
+
+    suspend fun moveAlbum(albumId: Long, moveUp: Boolean) {
+        val dao = albumDao ?: return
+        val albums = dao.getAlbums().toMutableList()
+        val index = albums.indexOfFirst { it.id == albumId }
+        if (index < 0) return
+        val targetIndex = if (moveUp) index - 1 else index + 1
+        if (targetIndex !in albums.indices) return
+        val moved = albums.removeAt(index)
+        albums.add(targetIndex, moved)
+        albums.forEachIndexed { idx, album ->
+            dao.updateSortOrder(album.id, idx)
+        }
+    }
+
+    suspend fun addItemsToAlbum(albumId: Long, items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        val now = System.currentTimeMillis()
+        albumDao?.insertAlbumMedia(
+            items.map { item ->
+                AlbumMediaEntity(
+                    albumId = albumId,
+                    mediaId = item.id,
+                    contentUri = item.uri.toString(),
+                    addedAtMillis = now
+                )
+            }
+        )
+    }
+
+    suspend fun removeItemsFromAlbum(albumId: Long, mediaIds: List<Long>) {
+        if (mediaIds.isEmpty()) return
+        albumDao?.removeMediaFromAlbum(albumId, mediaIds)
+    }
+
+    // --- Offline Places cache ---
+
+    suspend fun getCachedPlaceMediaIds(): Set<Long> =
+        mediaPlaceDao?.getCachedMediaIds()?.toSet() ?: emptySet()
+
+    suspend fun savePlaces(entries: List<MediaPlaceEntity>) {
+        if (entries.isNotEmpty()) {
+            mediaPlaceDao?.upsertPlaces(entries)
+        }
+    }
+
+    companion object {
+        const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_ACCENT = "accent_option"
+        const val KEY_PHOTOS_PER_ROW = "photos_per_row"
+        const val KEY_CORNER_STYLE = "corner_style"
+        const val KEY_SHOW_PLACE_NAMES = "show_place_names"
+        const val KEY_SHOW_VIDEO_LENGTH = "show_video_length"
+        const val KEY_TEST_NOTE = "phase0_test_note"
+        const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+        const val KEY_ONBOARDING_STEP = "onboarding_step"
+        const val KEY_ONBOARDING_VERSION = "onboarding_version"
+        const val CURRENT_GUIDE_VERSION = 1
+    }
+}

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-
-    <style name="Theme.MyApplication" parent="android:Theme.DeviceDefault.NoActionBar" />
+    <!-- Base theme used on Android 11 (API 30). Jetpack Compose draws all UI surfaces. -->
+    <style name="Theme.Memory" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/memory_splash_bg</item>
+    </style>
 </resources>

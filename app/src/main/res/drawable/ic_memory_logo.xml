@@ -1,0 +1,38 @@
+<!-- Memory app logo matching option B (Photo stack) on #101820 dark background.
+     Replace this single file with your converted SVG whenever desired. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Tilted soft-blue back photo card -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-14">
+        <path
+            android:fillColor="#8CA7FF"
+            android:pathData="M31,31 h38 a7,7 0 0 1 7,7 v34 a7,7 0 0 1 -7,7 h-38 a7,7 0 0 1 -7,-7 v-34 a7,7 0 0 1 7,-7 z" />
+    </group>
+    <!-- Front white photo card tilted slightly right -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="5">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M32,32 h44 a8,8 0 0 1 8,8 v32 a8,8 0 0 1 -8,8 h-44 a8,8 0 0 1 -8,-8 v-32 a8,8 0 0 1 8,-8 z" />
+        <!-- Cobalt sky inside frame -->
+        <path
+            android:fillColor="#1F4BFF"
+            android:pathData="M36,37 h36 a4,4 0 0 1 4,4 v22 a4,4 0 0 1 -4,4 h-36 a4,4 0 0 1 -4,-4 v-22 a4,4 0 0 1 4,-4 z" />
+        <!-- Warm yellow-orange sun -->
+        <path
+            android:fillColor="#FFB703"
+            android:pathData="M65,43 a4.5,4.5 0 1 0 0,9 a4.5,4.5 0 1 0 0,-9 z" />
+        <!-- White mountain peaks -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M32,68 L45,49 L56,62 L62,55 L76,68 Z" />
+    </group>
+</vector>

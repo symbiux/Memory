@@ -1,0 +1,25 @@
+<!-- One-colour version of the placeholder photo-stack icon for Android 13+ themed icons. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outlined back card edge -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-9">
+        <path
+            android:fillColor="#000000"
+            android:fillAlpha="0.55"
+            android:pathData="M34,30 h34 a6,6 0 0 1 6,6 v34 a6,6 0 0 1 -6,6 h-34 a6,6 0 0 1 -6,-6 v-34 a6,6 0 0 1 6,-6 z" />
+    </group>
+    <!-- Solid front card with cutout frame feel -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M36,33 h38 a6,6 0 0 1 6,6 v34 a6,6 0 0 1 -6,6 h-38 a6,6 0 0 1 -6,-6 v-34 a6,6 0 0 1 6,-6 z M38,39 a2,2 0 0 0 -2,2 v24 h38 v-24 a2,2 0 0 0 -2,-2 z" />
+    <!-- Sun & mountains -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M45,45 a4,4 0 1 0 0,8 a4,4 0 1 0 0,-8 z M36,65 L48,51 L57,60 L64,54 L74,65 Z" />
+</vector>

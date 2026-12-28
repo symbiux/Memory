@@ -1,11 +1,29 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+// Build configuration for Memory (Phase 0: Setup).
+// Keeps AI Studio signing configs intact while configuring offline-only rules,
+// encrypted Room schema export, build-time licence generation, and the
+// INTERNET permission guard on the merged manifest.
+import com.android.build.api.artifact.SingleArtifact
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+import java.io.File
 
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
+  // Removed for Memory: no Firebase or cloud services are allowed.
+  // alias(libs.plugins.google.services)
 }
 
 android {
@@ -13,13 +31,27 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.example"
-    minSdk = 24
+    // Fixed package name required by the project specification.
+    applicationId = "com.symbiux.memory"
+    // Android 11 minimum, as specified.
+    minSdk = 30
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 3
+    versionName = "0.3.0-phase2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // One APK containing both 64-bit and 32-bit ARM code. No split APKs.
+    ndk {
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    }
+  }
+
+  // Export Room database schemas into app/schemas/ so every future migration
+  // can be verified with a migration test.
+  ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+    arg("room.incremental", "true")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -78,19 +110,189 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+// Fails the build if android.permission.INTERNET appears anywhere in the merged manifest.
+abstract class VerifyNoInternetPermissionTask : DefaultTask() {
+  @get:InputFile
+  @get:PathSensitive(PathSensitivity.NONE)
+  abstract val mergedManifest: RegularFileProperty
 
-// Some unused dependencies are commented out below instead of being removed.
-// This makes it easy to add them back in the future if needed.
+  @get:Input
+  abstract val variantName: Property<String>
+
+  @TaskAction
+  fun verify() {
+    val manifestFile = mergedManifest.get().asFile
+    if (!manifestFile.exists()) {
+      throw GradleException("Merged manifest not found for variant '${variantName.get()}': ${manifestFile.path}")
+    }
+    val text = manifestFile.readText()
+    val internetRegex = Regex("""<uses-permission[^>]*android:name\s*=\s*"android\.permission\.INTERNET"[^>]*>""")
+    if (internetRegex.containsMatchIn(text)) {
+      throw GradleException(
+        "BUILD FAILED: android.permission.INTERNET was found in the merged manifest " +
+          "for '${variantName.get()}'. Memory must stay strictly offline. " +
+          "Remove the library or permission that added INTERNET."
+      )
+    }
+  }
+}
+
+// Generates an offline JSON file listing open-source licences used by the app.
+abstract class GenerateLicencesAssetTask : DefaultTask() {
+  @get:Input
+  abstract val dependenciesList: ListProperty<String>
+
+  @get:Input
+  abstract val appVersionName: Property<String>
+
+  @get:OutputDirectory
+  abstract val outputDir: DirectoryProperty
+
+  private fun guessLicence(group: String): Pair<String, String> = when {
+    group.startsWith("net.zetetic") ->
+      "BSD 3-Clause License (SQLCipher Community Edition)" to
+        "Copyright (c) ZETETIC LLC. Redistribution and use in source and binary forms, with or without modification, are permitted provided the BSD 3-Clause conditions are met."
+    group.startsWith("com.google.android.gms") ->
+      "Android Software Development Kit License" to
+        "Licensed under the Google APIs / Android SDK Terms of Service for on-device Nearby Connections."
+    group.startsWith("androidx.") || group.startsWith("org.jetbrains.") || group.startsWith("com.google.") ->
+      "Apache License 2.0" to
+        "Licensed under the Apache License, Version 2.0. You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0."
+    else ->
+      "See upstream project licence" to
+        "Bundled dependency included for offline operation."
+  }
+
+  private fun escapeJson(value: String): String =
+    value
+      .replace("\\", "\\\\")
+      .replace("\"", "\\\"")
+      .replace("\n", "\\n")
+      .replace("\r", "")
+
+  @TaskAction
+  fun generate() {
+    val targetDir = outputDir.get().asFile
+    targetDir.mkdirs()
+    val entries = mutableListOf<String>()
+
+    // First entry: Memory itself under Apache License 2.0.
+    entries += buildString {
+      append("  {")
+      append("\"name\":\"Memory\",")
+      append("\"artifact\":\"com.symbiux.memory\",")
+      append("\"version\":\"${escapeJson(appVersionName.get())}\",")
+      append("\"licence\":\"Apache License 2.0\",")
+      append("\"notice\":\"Memory is a private, offline Android gallery. Licensed under the Apache License, Version 2.0.\"")
+      append("}")
+    }
+    // Bundled offline city index used for the Places album.
+    entries += buildString {
+      append("  {")
+      append("\"name\":\"GeoNames\",")
+      append("\"artifact\":\"geonames.org (offline city index)\",")
+      append("\"version\":\"bundled\",")
+      append("\"licence\":\"CC BY 4.0\",")
+      append("\"notice\":\"City names derived from GeoNames (https://www.geonames.org), licensed under Creative Commons Attribution 4.0.\"")
+      append("}")
+    }
+    // Bundled typography font family.
+    entries += buildString {
+      append("  {")
+      append("\"name\":\"Manrope\",")
+      append("\"artifact\":\"font: Manrope\",")
+      append("\"version\":\"bundled\",")
+      append("\"licence\":\"OFL 1.1\",")
+      append("\"notice\":\"Manrope typeface by Mikhail Sharanda, licensed under the SIL Open Font License 1.1.\"")
+      append("}")
+    }
+
+    dependenciesList.get()
+      .distinct()
+      .sorted()
+      .forEach { coord ->
+        val parts = coord.split(":")
+        val group = parts.getOrNull(0) ?: coord
+        val artifact = parts.getOrNull(1) ?: ""
+        val version = parts.getOrNull(2) ?: ""
+        val (licence, notice) = guessLicence(group)
+        entries += buildString {
+          append("  {")
+          append("\"name\":\"${escapeJson(artifact.ifEmpty { coord })}\",")
+          append("\"artifact\":\"${escapeJson("$group:$artifact")}\",")
+          append("\"version\":\"${escapeJson(version)}\",")
+          append("\"licence\":\"${escapeJson(licence)}\",")
+          append("\"notice\":\"${escapeJson(notice)}\"")
+          append("}")
+        }
+      }
+
+    val json = "[\n" + entries.joinToString(",\n") + "\n]\n"
+    File(targetDir, "licences.json").writeText(json)
+  }
+}
+
+androidComponents {
+  onVariants { variant ->
+    val capName = variant.name.replaceFirstChar { it.uppercase() }
+
+    // Wire the offline licence JSON generator into each variant's assets.
+    val runtimeCoordsProvider = provider {
+      val configName = "${variant.name}RuntimeClasspath"
+      val config = configurations.findByName(configName) ?: return@provider emptyList<String>()
+      config.incoming.resolutionResult.allComponents
+        .mapNotNull { component ->
+          val id = component.moduleVersion ?: return@mapNotNull null
+          "${id.group}:${id.name}:${id.version}"
+        }
+        .filter { !it.startsWith("com.example:") && !it.startsWith("com.symbiux.memory:") }
+        .distinct()
+        .sorted()
+    }
+
+    val generateLicencesTask = tasks.register<GenerateLicencesAssetTask>("generate${capName}Licences") {
+      dependenciesList.set(runtimeCoordsProvider)
+      appVersionName.set(android.defaultConfig.versionName ?: "0.1.0-phase0")
+      outputDir.set(layout.buildDirectory.dir("generated/licences/${variant.name}"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(
+      generateLicencesTask,
+      GenerateLicencesAssetTask::outputDir
+    )
+
+    // Wire the merged-manifest INTERNET guard for each variant.
+    val verifyTask = tasks.register<VerifyNoInternetPermissionTask>("verify${capName}NoInternet") {
+      mergedManifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+      variantName.set(variant.name)
+    }
+
+    // Ensure assemble/bundle/package/unitTest tasks run the INTERNET guard.
+    tasks.matching { task ->
+      task.name == "assemble$capName" ||
+        task.name == "bundle$capName" ||
+        task.name == "package$capName" ||
+        task.name == "test${capName}UnitTest"
+    }.configureEach {
+      dependsOn(verifyTask)
+    }
+  }
+}
+
+// Unused template libraries are commented out to keep Memory strictly offline and small.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
-  implementation(platform(libs.firebase.bom))
-  // implementation(libs.accompanist.permissions)
+  // Removed for Memory (offline only, no Firebase/network):
+  // implementation(platform(libs.firebase.bom))
+  // implementation(libs.firebase.ai)
+  // implementation(libs.firebase.appcheck.recaptcha)
+  // implementation(libs.firebase.appcheck.debug)
+  // implementation(libs.retrofit)
+  // implementation(libs.converter.moshi)
+  // implementation(libs.okhttp)
+  // implementation(libs.logging.interceptor)
+  // implementation(libs.moshi.kotlin)
+
   implementation(libs.androidx.activity.compose)
-  // implementation(libs.androidx.camera.camera2)
-  // implementation(libs.androidx.camera.core)
-  // implementation(libs.androidx.camera.lifecycle)
-  // implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
@@ -98,34 +300,36 @@ dependencies {
   implementation(libs.androidx.compose.ui.graphics)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
-  // implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
-  // implementation(libs.androidx.navigation.compose)
+
+  // Local encrypted database (Room + SQLCipher).
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
-  // implementation(libs.coil.compose)
-  implementation(libs.converter.moshi)
-  implementation(libs.firebase.ai)
-  // Uncomment to use Firestore:
-  // implementation(libs.firebase.firestore)
+  implementation(libs.androidx.sqlite)
+  implementation(libs.androidx.sqlite.ktx)
+  implementation(libs.sqlcipher.android)
 
-  // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
-  // Sign-In via Credential Manager:
-  // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
-  implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
+  // Cached thumbnails, GIF/HEIC, and video frame previews (Phase 1 Gallery).
+  implementation(libs.coil.compose)
+  implementation(libs.coil.video)
+  implementation(libs.coil.gif)
+
+  // Local video playback (Phase 1 Viewer).
+  implementation(libs.androidx.media3.exoplayer)
+  implementation(libs.androidx.media3.ui)
+
+  // Daily background job for 60-day Trash expiration (Phase 2 Organize).
+  implementation(libs.androidx.work.runtime.ktx)
+
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.logging.interceptor)
-  implementation(libs.moshi.kotlin)
-  implementation(libs.okhttp)
-  // implementation(libs.play.services.location)
-  implementation(libs.retrofit)
+
+  // Debug-only Nearby Connections for the Phase 0 two-phone 100 MB test screen.
+  // Becomes a main dependency in Phase 3 (Share).
+  debugImplementation(libs.play.services.nearby)
+
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
@@ -140,5 +344,4 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
-  "ksp"(libs.moshi.kotlin.codegen)
 }

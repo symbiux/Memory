@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ (API 31+) native splash screen using the same photo-stack icon. -->
+    <style name="Theme.Memory" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowSplashScreenBackground">@color/memory_splash_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_memory_logo</item>
+        <item name="android:windowBackground">@color/memory_splash_bg</item>
+    </style>
+</resources>
