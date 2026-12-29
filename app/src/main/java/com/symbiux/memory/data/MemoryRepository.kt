@@ -75,11 +75,28 @@ class MemoryRepository(
     val checkEntryCount: Flow<Int> = dao.observeCheckCount()
 
     // First-time guide persistence so closing midway resumes at the same step
-    // and completing the guide keeps it hidden across restarts and updates.
-    val onboardingCompleted: Flow<Boolean> = dao.observePreference(KEY_ONBOARDING_COMPLETED)
-        .map { it == "true" }
-    val onboardingStep: Flow<Int> = dao.observePreference(KEY_ONBOARDING_STEP)
-        .map { it?.toIntOrNull()?.coerceAtLeast(0) ?: 0 }
+    // and completing the current guide version keeps it hidden across restarts.
+    val onboardingCompleted: Flow<Boolean> = combine(
+        dao.observePreference(KEY_ONBOARDING_COMPLETED),
+        dao.observePreference(KEY_ONBOARDING_VERSION)
+    ) { completed, versionStr ->
+        val version = versionStr?.toIntOrNull() ?: 0
+        completed == "true" && version >= CURRENT_GUIDE_VERSION
+    }
+    val onboardingStep: Flow<Int> = combine(
+        dao.observePreference(KEY_ONBOARDING_COMPLETED),
+        dao.observePreference(KEY_ONBOARDING_VERSION),
+        dao.observePreference(KEY_ONBOARDING_STEP)
+    ) { completed, versionStr, stepStr ->
+        val version = versionStr?.toIntOrNull() ?: 0
+        val savedStep = stepStr?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        // Existing users upgrading from the old 2-step guide start directly at the new Vault steps.
+        if (completed == "true" && version < CURRENT_GUIDE_VERSION && savedStep < 2) {
+            2
+        } else {
+            savedStep
+        }
+    }
 
     // Set of MediaStore IDs marked as favourites in Memory's own encrypted database.
     val favouriteIds: Flow<Set<Long>> = favouriteDao.observeFavouriteIds().map { it.toSet() }
@@ -354,6 +371,6 @@ class MemoryRepository(
         const val KEY_ENCRYPT_WHATSAPP = "encrypt_folder_whatsapp"
         const val KEY_ENCRYPT_DOWNLOADS = "encrypt_folder_downloads"
         const val KEY_REMOVE_ORIGINALS_AFTER_BACKUP = "encrypt_remove_originals_after_backup"
-        const val CURRENT_GUIDE_VERSION = 1
+        const val CURRENT_GUIDE_VERSION = 2
     }
 }

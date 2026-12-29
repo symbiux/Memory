@@ -48,10 +48,15 @@
   - All Phase 0–3 tests (40 tests): **Pass**
 - **Device-only checks (Not run — requires real Android phone):**
   - Pull-down-to-open-Vault gesture feel and overscroll handoff on real touch screen
-  - `FLAG_SECURE` blocking screenshots and recents preview inside Vault on real Android OS
+  - `FLAG_SECURE` blocking screenshots and recents preview inside Vault on real Android OS (release builds only; guarded in debug so the streaming emulator renders the Vault instead of a black screen)
   - End-to-end `MediaStore.createDeleteRequest` Hide & Move-out flow on real photos/videos
   - Real-device Argon2id (`32 MiB`, `3 iterations`) unlock timing on mid-range hardware
   - Earlier Phase 0–3 device-only checks (two-phone Nearby Connections transfer, live QR scan, Share APK install, 10k-item scroll/OOM, real media playback, Android 14+ partial/revoked permissions, real Trash delete/restore, real EXIF GPS lookup, signed release APK, native SQLCipher header check)
+
+## Follow-Up Fixes (After Phase 4)
+- **Pull-down-only Vault access:** Fixed pull-down gesture on Photos (grid, header, filter chips, empty/no-permission states; 96 dp threshold or 350 ms hold, haptic tick, overscroll consumption) and removed extra Vault entry rows from Settings and Encryption.
+- **Vault black screen fix:** Guarded `WindowManager.LayoutParams.FLAG_SECURE` in `VaultSecureFlagEffect()` with `if (!BuildConfig.DEBUG)` so debug/streaming emulator previews show the Vault PIN setup and unlocked screen normally while release builds keep screenshot/recents blocking.
+- **5-step first-time Vault guide:** Expanded `FirstTimeGuideScreen.kt` to all 5 steps (Welcome, Basics, interactive pull-down Open Vault preview, numbered Hide a photo steps, Stay safe reminders) and bumped `CURRENT_GUIDE_VERSION = 2` so new installs see all 5 steps and upgrading users start at step 3 of 5.
 
 ## APK Size
 - Debug APK (`app/build/outputs/apk/debug/app-debug.apk`): **87 MB** (unminified debug build for both ARM ABIs, now including Bouncy Castle for Argon2id).

@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
 import kotlinx.coroutines.delay
 
@@ -69,15 +70,20 @@ val VaultCardDark = Color(0xFF1A222E)
 val VaultKeyDark = Color(0xFF1C2430)
 val VaultDotStroke = Color(0xFF8AA4FF)
 
-// Blocks screenshots and app-switcher previews while any Vault screen is displayed.
+// Blocks screenshots and app-switcher previews in release builds while keeping Vault visible
+// inside debug/streaming emulator views (where FLAG_SECURE blacks out the entire screen).
 @Composable
 fun VaultSecureFlagEffect() {
     val context = LocalContext.current
     DisposableEffect(context) {
         val window = (context as? Activity)?.window
-        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (!BuildConfig.DEBUG) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (!BuildConfig.DEBUG) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
         }
     }
 }

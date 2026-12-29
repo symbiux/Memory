@@ -134,6 +134,25 @@
     <string name="guide_basics_select">Hold any photo to select more or delete</string>
     <string name="guide_basics_albums">Organize into custom albums and places</string>
     <string name="guide_basics_trash">Deleted items rest in Trash for 60 days</string>
+    <string name="guide_vault_open_title">Your vault is hidden</string>
+    <string name="guide_vault_open_body">No button shows it. Pull Photos all the way down and hold for a moment. Try it here.</string>
+    <string name="guide_vault_try_done">Great! That opens your Vault.</string>
+    <string name="guide_vault_hide_title">Hide a photo</string>
+    <string name="guide_vault_hide_body">Hidden photos leave the gallery and your other apps.</string>
+    <string name="guide_vault_hide_s1_title">Open the vault</string>
+    <string name="guide_vault_hide_s1_body">Pull down on Photos and hold. Enter your PIN.</string>
+    <string name="guide_vault_hide_s2_title">Tap Add photos and videos</string>
+    <string name="guide_vault_hide_s2_body">Choose what you want to hide.</string>
+    <string name="guide_vault_hide_s3_title">Tap Allow</string>
+    <string name="guide_vault_hide_s3_body">Android asks before the original is removed.</string>
+    <string name="guide_vault_safe_title">Keep your vault safe</string>
+    <string name="guide_vault_safe_body">Three things to remember before you start.</string>
+    <string name="guide_vault_safe_s1_title">Choose a 6-digit PIN</string>
+    <string name="guide_vault_safe_s1_body">Memory asks the first time you open the vault.</string>
+    <string name="guide_vault_safe_s2_title">Write the recovery code on paper</string>
+    <string name="guide_vault_safe_s2_body">Without it and your PIN, nobody can open the vault.</string>
+    <string name="guide_vault_safe_s3_title">Don\'t uninstall without a backup</string>
+    <string name="guide_vault_safe_s3_body">Uninstalling Memory deletes the vault.</string>
 
     <!-- Photo & video permissions -->
     <string name="perm_title">Allow photo and video access</string>

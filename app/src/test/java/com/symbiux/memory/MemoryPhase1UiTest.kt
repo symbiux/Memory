@@ -1,5 +1,8 @@
 package com.symbiux.memory
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -30,7 +33,7 @@ class MemoryPhase1UiTest {
 
     @Test
     fun `first time guide has no Skip button, supports Back, and completes on Start`() {
-        var step = 1
+        var step = 4
         var completed = false
 
         composeTestRule.setContent {
@@ -45,13 +48,39 @@ class MemoryPhase1UiTest {
         }
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("2 of 2").assertIsDisplayed()
+        composeTestRule.onNodeWithText("5 of 5").assertIsDisplayed()
         composeTestRule.onNodeWithText("Skip").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("guide_step_stay_safe").assertIsDisplayed()
         composeTestRule.onNodeWithTag("guide_start_button").performClick()
         assertTrue(completed)
 
         composeTestRule.onNodeWithTag("guide_back_button").performClick()
-        assertEquals(0, step)
+        assertEquals(3, step)
+    }
+
+    @Test
+    fun `first time guide shows vault open and hide walkthrough steps`() {
+        var stepState by mutableIntStateOf(2)
+        composeTestRule.setContent {
+            MemoryTheme(themeMode = ThemeMode.LIGHT) {
+                FirstTimeGuideScreen(
+                    currentStep = stepState,
+                    onStepChange = { stepState = it },
+                    onComplete = {},
+                    onPermissionResult = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("3 of 5").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("guide_step_open_vault").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("guide_next_button").performClick()
+
+        composeTestRule.waitForIdle()
+        assertEquals(3, stepState)
+        composeTestRule.onNodeWithText("4 of 5").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("guide_step_hide_photo").assertIsDisplayed()
     }
 
     @Test
