@@ -24,15 +24,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -63,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
@@ -78,27 +83,33 @@ import coil.request.videoFrameMillis
 import com.example.R
 import com.symbiux.memory.data.albums.AutoAlbumSummary
 import com.symbiux.memory.data.albums.AutoAlbumType
+import com.symbiux.memory.data.albums.EventStory
 import com.symbiux.memory.data.db.AlbumEntity
 import com.symbiux.memory.data.media.MediaItem
 import com.symbiux.memory.ui.components.CircularBackHeader
 import com.symbiux.memory.ui.components.CircularIconButton
 import com.symbiux.memory.ui.theme.TileCornerStyle
 
-// Representation of any openable album (automatic folder, Places, or custom).
+// Representation of any openable album (automatic folder, Places, custom, or suggested story).
 sealed interface OpenAlbum {
     val title: String
     data class Auto(val type: AutoAlbumType, override val title: String) : OpenAlbum
     data class Custom(val albumId: Long, override val title: String) : OpenAlbum
     data class City(val cityName: String, override val title: String = cityName) : OpenAlbum
+    data class Story(val storyId: String, override val title: String) : OpenAlbum
 }
 
-// Albums screen matching 03-Albums (Light) and 20-Albums-dark (Dark).
+// Albums screen matching 03-Albums (Light) and 20-Albums-dark (Dark),
+// plus suggested event Story cards and a bottom Trash shortcut card.
 @Composable
 fun AlbumsScreen(
     autoAlbums: List<AutoAlbumSummary>,
     customAlbums: List<AlbumEntity>,
     albumItemsMap: Map<Long, List<MediaItem>>,
+    stories: List<EventStory> = emptyList(),
+    trashCount: Int = 0,
     onOpenSettings: () -> Unit,
+    onOpenTrash: () -> Unit = {},
     onOpenAlbum: (OpenAlbum) -> Unit,
     onCreateAlbum: (String) -> Unit,
     onRenameAlbum: (Long, String) -> Unit,
@@ -171,7 +182,45 @@ fun AlbumsScreen(
                 .widthIn(max = 600.dp)
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
+                .testTag("albums_list")
         ) {
+            // Suggested offline event Stories carousel
+            if (stories.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.albums_stories_heading),
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("albums_stories_row")
+                        ) {
+                            items(stories, key = { it.id }) { story ->
+                                EventStoryCard(
+                                    story = story,
+                                    onClick = { onOpenAlbum(OpenAlbum.Story(story.id, story.title)) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // "Sorted for you" 3-column grid
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -283,6 +332,61 @@ fun AlbumsScreen(
                     }
                 }
             }
+
+            // Bottom Trash shortcut card (60-day recovery)
+            item {
+                Surface(
+                    onClick = onOpenTrash,
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("albums_trash_card")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.albums_trash_card_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (trashCount == 0) {
+                                    stringResource(R.string.albums_trash_card_empty)
+                                } else {
+                                    stringResource(R.string.albums_trash_card_count, trashCount)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -334,6 +438,72 @@ fun AlbumsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun EventStoryCard(
+    story: EventStory,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(26.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .width(196.dp)
+            .height(232.dp)
+            .testTag("story_card_${story.id}")
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            val request = remember(story.coverItem.uri, story.coverItem.isVideo) {
+                ImageRequest.Builder(context)
+                    .data(story.coverItem.uri)
+                    .size(480)
+                    .apply { if (story.coverItem.isVideo) videoFrameMillis(500) }
+                    .build()
+            }
+            SubcomposeAsyncImage(
+                model = request,
+                contentDescription = story.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            // Dark bottom gradient scrim so white story titles stay crisp over any photo.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
+                            startY = 120f
+                        )
+                    )
+            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(16.dp)
+            ) {
+                Text(
+                    text = story.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = story.subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White.copy(alpha = 0.86f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 

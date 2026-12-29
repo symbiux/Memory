@@ -4,7 +4,10 @@ import android.content.Context
 import com.symbiux.memory.data.db.MemoryDatabase
 import com.symbiux.memory.data.security.DatabaseKeyManager
 import com.symbiux.memory.data.security.KeyLoadResult
+import com.symbiux.memory.data.share.NearbyShareManager
 import com.symbiux.memory.data.trash.TrashManager
+import com.symbiux.memory.data.vault.VaultKeyManager
+import com.symbiux.memory.data.vault.VaultManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,7 +21,9 @@ sealed interface StorageState {
     data class Ready(
         val database: MemoryDatabase,
         val repository: MemoryRepository,
-        val trashManager: TrashManager
+        val trashManager: TrashManager,
+        val vaultKeyManager: VaultKeyManager,
+        val vaultManager: VaultManager
     ) : StorageState
     data class Error(val reason: String) : StorageState
 }
@@ -27,6 +32,8 @@ sealed interface StorageState {
 class MemoryAppContainer(private val appContext: Context) {
     private val _storageState = MutableStateFlow<StorageState>(StorageState.Loading)
     val storageState: StateFlow<StorageState> = _storageState.asStateFlow()
+
+    val nearbyShareManager: NearbyShareManager by lazy { NearbyShareManager(appContext) }
 
     @Volatile
     private var openAttempted = false
@@ -59,15 +66,22 @@ class MemoryAppContainer(private val appContext: Context) {
                             favouriteDao = db.favouriteDao(),
                             albumDao = db.albumDao(),
                             mediaPlaceDao = db.mediaPlaceDao(),
-                            trashDao = db.trashDao()
+                            trashDao = db.trashDao(),
+                            vaultDao = db.vaultDao()
                         )
                         val trashManager = TrashManager(
                             context = appContext,
                             trashDao = db.trashDao()
                         )
-                        // Reconcile any interrupted Trash copy/restore left by a sudden crash.
+                        val vaultKeyManager = VaultKeyManager(coreDao = db.coreDao())
+                        val vaultManager = VaultManager(
+                            context = appContext,
+                            vaultDao = db.vaultDao()
+                        )
+                        // Reconcile any interrupted Trash or Vault copy/restore left by a sudden crash.
                         runCatching { trashManager.reconcileOnStartup() }
-                        StorageState.Ready(db, repo, trashManager)
+                        runCatching { vaultManager.reconcileOnStartup() }
+                        StorageState.Ready(db, repo, trashManager, vaultKeyManager, vaultManager)
                     }
                 }
             } catch (e: Exception) {

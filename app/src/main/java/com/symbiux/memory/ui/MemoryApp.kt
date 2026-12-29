@@ -51,7 +51,10 @@ import com.symbiux.memory.data.albums.AutoAlbumType
 import com.symbiux.memory.data.db.TrashItemEntity
 import com.symbiux.memory.data.media.MediaItem
 import com.symbiux.memory.data.media.MediaPermissionHelper
+import com.symbiux.memory.data.share.ShareAppHelper
 import com.symbiux.memory.data.trash.PrepareTrashResult
+import com.symbiux.memory.data.db.VaultItemEntity
+import com.symbiux.memory.data.vault.PrepareVaultResult
 import com.symbiux.memory.debug.DebugToolsProvider
 import com.symbiux.memory.ui.components.FloatingBottomBar
 import com.symbiux.memory.ui.components.MemoryMessageBanner
@@ -63,22 +66,36 @@ import com.symbiux.memory.ui.screens.AlbumPickerSheet
 import com.symbiux.memory.ui.screens.AlbumsScreen
 import com.symbiux.memory.ui.screens.CustomizeScreen
 import com.symbiux.memory.ui.screens.DatabaseErrorScreen
+import com.symbiux.memory.ui.screens.EncryptionSettingsScreen
 import com.symbiux.memory.ui.screens.FirstTimeGuideScreen
 import com.symbiux.memory.ui.screens.GalleryScreen
 import com.symbiux.memory.ui.screens.LicencesScreen
 import com.symbiux.memory.ui.screens.MediaViewerScreen
 import com.symbiux.memory.ui.screens.OpenAlbum
-import com.symbiux.memory.ui.screens.PlaceholderTabScreen
+import com.symbiux.memory.ui.screens.QrScannerScreen
+import com.symbiux.memory.ui.screens.ReceiveScreen
 import com.symbiux.memory.ui.screens.SettingsAndAboutScreen
+import com.symbiux.memory.ui.screens.ShareAppScreen
+import com.symbiux.memory.ui.screens.ShareTabScreen
+import com.symbiux.memory.ui.screens.TransferProgressScreen
 import com.symbiux.memory.ui.screens.TrashScreen
+import com.symbiux.memory.ui.screens.VaultScreen
+import com.symbiux.memory.ui.screens.VaultUnlockScreen
 import com.symbiux.memory.ui.theme.CustomizeSettings
 import com.symbiux.memory.ui.theme.MemoryTheme
 import kotlinx.coroutines.launch
 
-// Screen states for Phase 2.
+// Screen states for Phase 4.
 enum class AppRoute {
     HOME,
     ALBUM_DETAIL,
+    RECEIVE,
+    QR_SCAN,
+    TRANSFER,
+    SHARE_APP,
+    VAULT_UNLOCK,
+    VAULT_HOME,
+    ENCRYPTION,
     SETTINGS,
     CUSTOMIZE,
     TRASH,
@@ -97,8 +114,10 @@ fun MemoryApp(viewModel: MemoryViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshMediaAccess()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.refreshMediaAccess()
+                Lifecycle.Event.ON_STOP -> viewModel.lockVault()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -159,12 +178,38 @@ private fun MemoryMainContent(
     val albumItemsMap by viewModel.albumItemsMap.collectAsStateWithLifecycle()
     val citiesMap by viewModel.citiesMap.collectAsStateWithLifecycle()
     val activeTrashItems by viewModel.activeTrashItems.collectAsStateWithLifecycle()
+    val stories by viewModel.stories.collectAsStateWithLifecycle()
+    val vaultConfigured by viewModel.vaultConfigured.collectAsStateWithLifecycle()
+    val vaultUnlocked by viewModel.vaultUnlocked.collectAsStateWithLifecycle()
+    val vaultBusy by viewModel.vaultBusy.collectAsStateWithLifecycle()
+    val vaultError by viewModel.vaultError.collectAsStateWithLifecycle()
+    val vaultLockoutSeconds by viewModel.vaultLockoutSeconds.collectAsStateWithLifecycle()
+    val vaultRecoveryCode by viewModel.vaultRecoveryCode.collectAsStateWithLifecycle()
+    val vaultAlbums by viewModel.vaultAlbums.collectAsStateWithLifecycle()
+    val vaultLockedItems by viewModel.vaultLockedItems.collectAsStateWithLifecycle()
+    val vaultEncryptProgress by viewModel.vaultEncryptProgress.collectAsStateWithLifecycle()
+    val encryptionSettings by viewModel.encryptionSettings.collectAsStateWithLifecycle()
     val activeFilter by viewModel.activeFilter.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
     val isLoadingMedia by viewModel.isLoadingMedia.collectAsStateWithLifecycle()
     val isLoadingMore by viewModel.isLoadingMore.collectAsStateWithLifecycle()
     val hasMorePages by viewModel.hasMorePages.collectAsStateWithLifecycle()
+    val shareQueue by viewModel.shareQueue.collectAsStateWithLifecycle()
+    val nearbyPhones by viewModel.nearbyPhones.collectAsStateWithLifecycle()
+    val isDiscoveringPhones by viewModel.isDiscoveringPhones.collectAsStateWithLifecycle()
+    val activeReceiveSession by viewModel.activeReceiveSession.collectAsStateWithLifecycle()
+    val transferState by viewModel.transferState.collectAsStateWithLifecycle()
+
+    var hasNearbyPermissions by remember { mutableStateOf(viewModel.shareManager.hasPermissions()) }
+    val nearbyPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        hasNearbyPermissions = grants.values.all { it }
+        if (hasNearbyPermissions) {
+            viewModel.startNearbyDiscovery()
+        }
+    }
 
     var selectedTab by rememberSaveable { mutableStateOf(MemoryTab.PHOTOS) }
     var currentRoute by rememberSaveable { mutableStateOf(AppRoute.HOME) }
@@ -208,6 +253,90 @@ private fun MemoryMainContent(
             // User refused or cancelled -> delete temporary copies and keep originals safe!
             viewModel.cancelTrashMove(entries)
             messageState.show(context.getString(R.string.trash_cancelled_msg))
+        }
+    }
+
+    // Pending Vault entries waiting for user approval on Android's system delete prompt.
+    var pendingVaultEntries by remember { mutableStateOf<List<VaultItemEntity>>(emptyList()) }
+    val hideRequestLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val entries = pendingVaultEntries
+        pendingVaultEntries = emptyList()
+        if (entries.isEmpty()) return@rememberLauncherForActivityResult
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.confirmHideToVault(entries) {
+                messageState.show(context.getString(R.string.vault_moved_in_msg, entries.size))
+            }
+        } else {
+            viewModel.cancelHideToVault(entries)
+            messageState.show(context.getString(R.string.trash_cancelled_msg))
+        }
+    }
+
+    var pendingHideAfterUnlock by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+
+    fun openVaultFlow() {
+        viewModel.refreshVaultStatus()
+        currentRoute = if (vaultUnlocked) AppRoute.VAULT_HOME else AppRoute.VAULT_UNLOCK
+    }
+
+    fun startHideToVaultFlow(targets: List<MediaItem>) {
+        if (targets.isEmpty()) return
+        if (!vaultUnlocked) {
+            pendingHideAfterUnlock = targets
+            viewModel.refreshVaultStatus()
+            currentRoute = AppRoute.VAULT_UNLOCK
+            return
+        }
+        scope.launch {
+            when (val prep = viewModel.prepareHideToVault(targets)) {
+                is PrepareVaultResult.VaultLocked -> {
+                    pendingHideAfterUnlock = targets
+                    currentRoute = AppRoute.VAULT_UNLOCK
+                }
+                is PrepareVaultResult.NotEnoughSpace -> {
+                    messageState.show(context.getString(R.string.trash_not_enough_space))
+                }
+                is PrepareVaultResult.Failed -> {
+                    messageState.show(context.getString(R.string.vault_encrypt_failed))
+                }
+                is PrepareVaultResult.Ready -> {
+                    val intent = runCatching { viewModel.buildVaultDeleteRequest(targets.map { it.uri }) }.getOrNull()
+                    if (intent == null) {
+                        viewModel.cancelHideToVault(prep.entries)
+                        messageState.show(context.getString(R.string.vault_encrypt_failed))
+                    } else {
+                        pendingVaultEntries = prep.entries
+                        runCatching {
+                            hideRequestLauncher.launch(IntentSenderRequest.Builder(intent.intentSender).build())
+                        }.onFailure {
+                            pendingVaultEntries = emptyList()
+                            viewModel.cancelHideToVault(prep.entries)
+                            messageState.show(context.getString(R.string.trash_cancelled_msg))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Automatically open Vault home once unlocked (and trigger queued Hide if any).
+    androidx.compose.runtime.LaunchedEffect(vaultUnlocked) {
+        if (vaultUnlocked && currentRoute == AppRoute.VAULT_UNLOCK) {
+            val queued = pendingHideAfterUnlock
+            pendingHideAfterUnlock = emptyList()
+            currentRoute = if (queued.isNotEmpty()) {
+                AppRoute.HOME
+            } else {
+                AppRoute.VAULT_HOME
+            }
+            if (queued.isNotEmpty()) {
+                startHideToVaultFlow(queued)
+            }
+        }
+        if (!vaultUnlocked && currentRoute == AppRoute.VAULT_HOME) {
+            currentRoute = AppRoute.HOME
         }
     }
 
@@ -282,7 +411,26 @@ private fun MemoryMainContent(
                                 viewerOpen = true
                             },
                             onSelectionChange = viewModel::setSelectedIds,
+                            onSelectionShareAnotherPhone = {
+                                val targets = allItems.filter { it.id in selectedIds }
+                                viewModel.setShareQueue(targets)
+                                viewModel.clearSelection()
+                                selectedTab = MemoryTab.SHARE
+                                if (hasNearbyPermissions) viewModel.startNearbyDiscovery()
+                            },
+                            onSelectionShareOtherApps = {
+                                val targets = allItems.filter { it.id in selectedIds }
+                                ShareAppHelper.launchShareMedia(
+                                    context,
+                                    targets,
+                                    context.getString(R.string.share_other_apps_button)
+                                )
+                            },
                             onSelectionAddToAlbum = { showAlbumPicker = true },
+                            onSelectionHide = {
+                                val targets = allItems.filter { it.id in selectedIds }
+                                startHideToVaultFlow(targets)
+                            },
                             onSelectionFavourite = {
                                 val count = selectedIds.size
                                 viewModel.favouriteSelectedItems()
@@ -291,13 +439,17 @@ private fun MemoryMainContent(
                             onSelectionDelete = {
                                 val targets = allItems.filter { it.id in selectedIds }
                                 startSafeTrashFlow(targets)
-                            }
+                            },
+                            onPullOpenVault = { openVaultFlow() }
                         )
                         MemoryTab.ALBUMS -> AlbumsScreen(
                             autoAlbums = autoAlbums,
                             customAlbums = customAlbums,
                             albumItemsMap = albumItemsMap,
+                            stories = stories,
+                            trashCount = activeTrashItems.size,
                             onOpenSettings = { currentRoute = AppRoute.SETTINGS },
+                            onOpenTrash = { currentRoute = AppRoute.TRASH },
                             onOpenAlbum = { target ->
                                 openAlbum = target
                                 currentRoute = AppRoute.ALBUM_DETAIL
@@ -317,15 +469,41 @@ private fun MemoryMainContent(
                             }
                         )
                         MemoryTab.SHARE -> {
-                            PlaceholderTabScreen(
-                                title = stringResource(R.string.empty_share_title),
-                                body = stringResource(R.string.empty_share_body),
-                                icon = Icons.Outlined.Share,
-                                showBrandLogo = false,
-                                testTag = "screen_share"
-                            )
-                            SecondaryTabTopBar(
-                                title = stringResource(R.string.nav_share),
+                            DisposableEffect(hasNearbyPermissions) {
+                                if (hasNearbyPermissions) viewModel.startNearbyDiscovery()
+                                onDispose { viewModel.stopNearbyDiscovery() }
+                            }
+                            ShareTabScreen(
+                                shareQueue = shareQueue,
+                                nearbyPhones = nearbyPhones,
+                                isDiscovering = isDiscoveringPhones,
+                                hasNearbyPermissions = hasNearbyPermissions,
+                                onRequestNearbyPermissions = {
+                                    nearbyPermissionLauncher.launch(viewModel.shareManager.requiredPermissions())
+                                },
+                                onChangeSelection = {
+                                    selectedTab = MemoryTab.PHOTOS
+                                },
+                                onSelectPhone = {
+                                    if (shareQueue.isNotEmpty()) {
+                                        currentRoute = AppRoute.QR_SCAN
+                                    } else {
+                                        messageState.show(context.getString(R.string.share_none_selected_body))
+                                    }
+                                },
+                                onScanQr = { currentRoute = AppRoute.QR_SCAN },
+                                onReceiveOnThisPhone = {
+                                    viewModel.startReceiveSession()
+                                    currentRoute = AppRoute.RECEIVE
+                                },
+                                onShareOtherApps = {
+                                    ShareAppHelper.launchShareMedia(
+                                        context,
+                                        shareQueue,
+                                        context.getString(R.string.share_other_apps_button)
+                                    )
+                                },
+                                onOpenShareApp = { currentRoute = AppRoute.SHARE_APP },
                                 onOpenSettings = { currentRoute = AppRoute.SETTINGS }
                             )
                         }
@@ -352,6 +530,7 @@ private fun MemoryMainContent(
                         is OpenAlbum.Auto -> autoAlbums.firstOrNull { it.type == target.type }?.items.orEmpty()
                         is OpenAlbum.Custom -> albumItemsMap[target.albumId].orEmpty()
                         is OpenAlbum.City -> citiesMap.firstOrNull { it.first == target.cityName }?.second.orEmpty()
+                        is OpenAlbum.Story -> stories.firstOrNull { it.id == target.storyId }?.items.orEmpty()
                     }
                     AlbumDetailScreen(
                         title = target.title,
@@ -390,6 +569,122 @@ private fun MemoryMainContent(
                 }
             }
 
+            AppRoute.RECEIVE -> ReceiveScreen(
+                session = activeReceiveSession,
+                hasNearbyPermissions = hasNearbyPermissions,
+                onRequestNearbyPermissions = {
+                    nearbyPermissionLauncher.launch(viewModel.shareManager.requiredPermissions())
+                },
+                onRefreshSession = { viewModel.startReceiveSession() },
+                onSeeTransfer = { currentRoute = AppRoute.TRANSFER },
+                onBack = {
+                    viewModel.finishShareSession()
+                    currentRoute = AppRoute.HOME
+                }
+            )
+
+            AppRoute.QR_SCAN -> QrScannerScreen(
+                onSessionScanned = { session ->
+                    if (viewModel.sendToSession(session)) {
+                        currentRoute = AppRoute.TRANSFER
+                    } else {
+                        messageState.show(context.getString(R.string.qr_scan_invalid))
+                        currentRoute = AppRoute.HOME
+                    }
+                },
+                onInvalidCode = {
+                    messageState.show(context.getString(R.string.qr_scan_invalid))
+                },
+                onBack = { currentRoute = AppRoute.HOME }
+            )
+
+            AppRoute.TRANSFER -> TransferProgressScreen(
+                state = transferState,
+                previewItems = shareQueue,
+                onCancel = {
+                    viewModel.cancelShareTransfer()
+                    currentRoute = AppRoute.HOME
+                },
+                onDone = {
+                    viewModel.finishShareSession()
+                    currentRoute = AppRoute.HOME
+                }
+            )
+
+            AppRoute.SHARE_APP -> ShareAppScreen(
+                onOpenNearbyUpdate = {
+                    viewModel.startReceiveSession()
+                    currentRoute = AppRoute.RECEIVE
+                },
+                onShowMessage = { msg -> messageState.show(msg) },
+                onBack = { currentRoute = AppRoute.HOME }
+            )
+
+            AppRoute.VAULT_UNLOCK -> VaultUnlockScreen(
+                isConfigured = vaultConfigured,
+                isBusy = vaultBusy,
+                errorMessage = vaultError,
+                lockoutSeconds = vaultLockoutSeconds,
+                generatedRecoveryCode = vaultRecoveryCode,
+                onSetupPin = viewModel::setupVaultPin,
+                onConfirmRecoverySaved = viewModel::confirmRecoverySaved,
+                onUnlockPin = { pin ->
+                    viewModel.unlockVaultWithPin(pin, context.getString(R.string.vault_unlock_wrong))
+                },
+                onUnlockRecovery = { code ->
+                    viewModel.unlockVaultWithRecovery(code, context.getString(R.string.vault_recovery_wrong))
+                },
+                onClearError = viewModel::clearVaultError,
+                onClose = {
+                    pendingHideAfterUnlock = emptyList()
+                    currentRoute = AppRoute.HOME
+                }
+            )
+
+            AppRoute.VAULT_HOME -> VaultScreen(
+                albums = vaultAlbums,
+                lockedItems = vaultLockedItems,
+                encryptProgress = vaultEncryptProgress,
+                onDecryptPreview = viewModel::decryptVaultPreview,
+                onCreateLockedAlbum = viewModel::createVaultAlbum,
+                onMoveOutItem = { entry ->
+                    viewModel.moveOutFromVault(entry) { restored ->
+                        if (restored > 0) {
+                            messageState.show(context.getString(R.string.vault_moved_out_msg, restored))
+                        }
+                    }
+                },
+                onAddPhotosAndVideos = {
+                    selectedTab = MemoryTab.PHOTOS
+                    currentRoute = AppRoute.HOME
+                },
+                onLockAndExit = {
+                    viewModel.lockVault()
+                    currentRoute = AppRoute.HOME
+                    messageState.show(context.getString(R.string.vault_locked_msg))
+                }
+            )
+
+            AppRoute.ENCRYPTION -> {
+                val cameraCount = autoAlbums.firstOrNull { it.type == AutoAlbumType.CAMERA }?.items?.size ?: 0
+                val whatsappCount = autoAlbums.firstOrNull { it.type == AutoAlbumType.WHATSAPP }?.items?.size ?: 0
+                val downloadsCount = autoAlbums.firstOrNull { it.type == AutoAlbumType.DOWNLOADS }?.items?.size ?: 0
+                EncryptionSettingsScreen(
+                    settings = encryptionSettings,
+                    encryptedCount = vaultLockedItems.size,
+                    totalCount = mediaCounts.all + vaultLockedItems.size,
+                    cameraCount = cameraCount,
+                    whatsappCount = whatsappCount,
+                    downloadsCount = downloadsCount,
+                    onToggleAutoEncrypt = viewModel::setAutoEncryptNewItems,
+                    onToggleCamera = viewModel::setEncryptCamera,
+                    onToggleWhatsApp = viewModel::setEncryptWhatsApp,
+                    onToggleDownloads = viewModel::setEncryptDownloads,
+                    onSetRemoveAfterBackup = viewModel::setRemoveOriginalsAfterBackup,
+                    onBack = { currentRoute = AppRoute.SETTINGS }
+                )
+            }
+
             AppRoute.SETTINGS -> SettingsAndAboutScreen(
                 trashCount = activeTrashItems.size,
                 savedTestNote = testNote,
@@ -397,6 +692,8 @@ private fun MemoryMainContent(
                 onSaveTestNote = viewModel::saveTestNote,
                 onOpenCustomize = { currentRoute = AppRoute.CUSTOMIZE },
                 onOpenTrash = { currentRoute = AppRoute.TRASH },
+                onOpenEncryption = { currentRoute = AppRoute.ENCRYPTION },
+                onOpenShareApp = { currentRoute = AppRoute.SHARE_APP },
                 onOpenAbout = { currentRoute = AppRoute.ABOUT },
                 onOpenDebugNearby = { currentRoute = AppRoute.DEBUG_NEARBY },
                 onBack = { currentRoute = AppRoute.HOME },
@@ -474,6 +771,20 @@ private fun MemoryMainContent(
                 placeNames = placeNames,
                 onSetFavourite = viewModel::setFavourite,
                 onDeleteItem = { item -> startSafeTrashFlow(listOf(item)) },
+                onShareAnotherPhone = { item ->
+                    viewerOpen = false
+                    viewModel.setShareQueue(listOf(item))
+                    selectedTab = MemoryTab.SHARE
+                    currentRoute = AppRoute.HOME
+                    if (hasNearbyPermissions) viewModel.startNearbyDiscovery()
+                },
+                onShareOtherApps = { item ->
+                    ShareAppHelper.launchShareMedia(
+                        context,
+                        listOf(item),
+                        context.getString(R.string.share_other_apps_button)
+                    )
+                },
                 onShowMessage = { text, actionLabel, onAction ->
                     messageState.show(text, actionLabel, onAction)
                 },

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Strictly exposes only the temporary copied APK for Share app (never user photos or vault). -->
+    <cache-path
+        name="shared_apk"
+        path="shared_apk/" />
+</paths>

@@ -12,6 +12,9 @@ import com.symbiux.memory.data.db.MediaPlaceEntity
 import com.symbiux.memory.data.db.MemoryCoreDao
 import com.symbiux.memory.data.db.TrashDao
 import com.symbiux.memory.data.db.TrashItemEntity
+import com.symbiux.memory.data.db.VaultAlbumEntity
+import com.symbiux.memory.data.db.VaultDao
+import com.symbiux.memory.data.db.VaultItemEntity
 import com.symbiux.memory.data.media.MediaItem
 import com.symbiux.memory.ui.theme.AccentOption
 import com.symbiux.memory.ui.theme.CustomizeSettings
@@ -21,13 +24,23 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 
+// Automatic encryption preferences matching 11-Automatic-encryption.
+data class EncryptionSettings(
+    val autoEncryptNewItems: Boolean = true,
+    val encryptCamera: Boolean = true,
+    val encryptWhatsApp: Boolean = true,
+    val encryptDownloads: Boolean = true,
+    val removeOriginalsAfterBackup: Boolean = true
+)
+
 // Keeps all reads and writes behind a clean repository so screens never touch Room directly.
 class MemoryRepository(
     private val dao: MemoryCoreDao,
     private val favouriteDao: FavouriteDao,
     private val albumDao: AlbumDao? = null,
     private val mediaPlaceDao: MediaPlaceDao? = null,
-    val trashDao: TrashDao? = null
+    val trashDao: TrashDao? = null,
+    val vaultDao: VaultDao? = null
 ) {
     val themeMode: Flow<ThemeMode> = dao.observePreference(KEY_THEME_MODE).map { ThemeMode.fromKey(it) }
     val accentOption: Flow<AccentOption> = dao.observePreference(KEY_ACCENT).map { AccentOption.fromKey(it) }
@@ -83,6 +96,40 @@ class MemoryRepository(
     // Items resting safely in Memory's 60-day Trash.
     val activeTrashItems: Flow<List<TrashItemEntity>> = trashDao?.observeActiveTrash()
         ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
+    // Private Vault albums and locked items.
+    val vaultAlbums: Flow<List<VaultAlbumEntity>> = vaultDao?.observeVaultAlbums()
+        ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    val vaultLockedItems: Flow<List<VaultItemEntity>> = vaultDao?.observeLockedItems()
+        ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
+    // Automatic encryption preferences (11-Automatic-encryption).
+    val autoEncryptNewItems: Flow<Boolean> = dao.observePreference(KEY_AUTO_ENCRYPT_NEW)
+        .map { it != "false" }
+    val encryptCamera: Flow<Boolean> = dao.observePreference(KEY_ENCRYPT_CAMERA)
+        .map { it != "false" }
+    val encryptWhatsApp: Flow<Boolean> = dao.observePreference(KEY_ENCRYPT_WHATSAPP)
+        .map { it != "false" }
+    val encryptDownloads: Flow<Boolean> = dao.observePreference(KEY_ENCRYPT_DOWNLOADS)
+        .map { it != "false" }
+    val removeOriginalsAfterBackup: Flow<Boolean> = dao.observePreference(KEY_REMOVE_ORIGINALS_AFTER_BACKUP)
+        .map { it != "false" }
+
+    val encryptionSettings: Flow<EncryptionSettings> = combine(
+        autoEncryptNewItems,
+        encryptCamera,
+        encryptWhatsApp,
+        encryptDownloads,
+        removeOriginalsAfterBackup
+    ) { autoNew, camera, whatsapp, downloads, removeAfter ->
+        EncryptionSettings(
+            autoEncryptNewItems = autoNew,
+            encryptCamera = camera,
+            encryptWhatsApp = whatsapp,
+            encryptDownloads = downloads,
+            removeOriginalsAfterBackup = removeAfter
+        )
+    }
 
     suspend fun getThemeMode(): ThemeMode = ThemeMode.fromKey(dao.getPreference(KEY_THEME_MODE))
     suspend fun getAccentOption(): AccentOption = AccentOption.fromKey(dao.getPreference(KEY_ACCENT))
@@ -246,6 +293,51 @@ class MemoryRepository(
         }
     }
 
+    // --- Private Vault albums ---
+
+    suspend fun createVaultAlbum(name: String): Long? {
+        val cleaned = name.trim()
+        if (cleaned.isEmpty()) return null
+        val dao = vaultDao ?: return null
+        return dao.insertVaultAlbum(
+            VaultAlbumEntity(name = cleaned, createdAtMillis = System.currentTimeMillis())
+        )
+    }
+
+    suspend fun deleteVaultAlbum(albumId: Long) {
+        val dao = vaultDao ?: return
+        dao.clearAlbumFromItems(albumId)
+        dao.deleteVaultAlbum(albumId)
+    }
+
+    suspend fun assignVaultItemToAlbum(itemId: String, albumId: Long?) {
+        vaultDao?.assignToAlbum(itemId, albumId)
+    }
+
+    // --- Automatic encryption prefs ---
+
+    suspend fun setAutoEncryptNewItems(enabled: Boolean) {
+        dao.putPreference(AppPreferenceEntity(KEY_AUTO_ENCRYPT_NEW, enabled.toString(), System.currentTimeMillis()))
+    }
+
+    suspend fun setEncryptCamera(enabled: Boolean) {
+        dao.putPreference(AppPreferenceEntity(KEY_ENCRYPT_CAMERA, enabled.toString(), System.currentTimeMillis()))
+    }
+
+    suspend fun setEncryptWhatsApp(enabled: Boolean) {
+        dao.putPreference(AppPreferenceEntity(KEY_ENCRYPT_WHATSAPP, enabled.toString(), System.currentTimeMillis()))
+    }
+
+    suspend fun setEncryptDownloads(enabled: Boolean) {
+        dao.putPreference(AppPreferenceEntity(KEY_ENCRYPT_DOWNLOADS, enabled.toString(), System.currentTimeMillis()))
+    }
+
+    suspend fun setRemoveOriginalsAfterBackup(afterBackup: Boolean) {
+        dao.putPreference(
+            AppPreferenceEntity(KEY_REMOVE_ORIGINALS_AFTER_BACKUP, afterBackup.toString(), System.currentTimeMillis())
+        )
+    }
+
     companion object {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_ACCENT = "accent_option"
@@ -257,6 +349,11 @@ class MemoryRepository(
         const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
         const val KEY_ONBOARDING_STEP = "onboarding_step"
         const val KEY_ONBOARDING_VERSION = "onboarding_version"
+        const val KEY_AUTO_ENCRYPT_NEW = "auto_encrypt_new_items"
+        const val KEY_ENCRYPT_CAMERA = "encrypt_folder_camera"
+        const val KEY_ENCRYPT_WHATSAPP = "encrypt_folder_whatsapp"
+        const val KEY_ENCRYPT_DOWNLOADS = "encrypt_folder_downloads"
+        const val KEY_REMOVE_ORIGINALS_AFTER_BACKUP = "encrypt_remove_originals_after_backup"
         const val CURRENT_GUIDE_VERSION = 1
     }
 }

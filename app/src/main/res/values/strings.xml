@@ -103,7 +103,7 @@
     <string name="about_copy_details_subtitle">Useful when reporting a problem</string>
     <string name="about_copied_msg">Version details copied</string>
     <string name="about_whats_new">What\'s new</string>
-    <string name="about_whats_new_subtitle">Albums, Places, selection &amp; 60-day Trash</string>
+    <string name="about_whats_new_subtitle">Stories, Trash shortcut, Private Vault &amp; Encryption</string>
     <string name="about_licences">Licences</string>
     <string name="about_licences_subtitle">Memory and the software it uses</string>
     <string name="about_icon_reminder">Using Photo stack icon. Replace res/drawable/ic_memory_logo.xml if you want to swap in a custom SVG.</string>
@@ -259,4 +259,148 @@
     <string name="debug_nearby_hash_match">SHA-256 MATCHED</string>
     <string name="debug_nearby_hash_mismatch">SHA-256 MISMATCH</string>
     <string name="debug_nearby_no_internet_note">Uses Bluetooth and local Wi-Fi Direct only. No internet permission.</string>
+
+    <!-- Phase 3: Share tab, menu, pairing, transfer & Share app -->
+    <string name="share_title">Share</string>
+    <string name="share_selected_summary">%1$d items, %2$s</string>
+    <string name="share_selected_one">1 item, %1$s</string>
+    <string name="share_none_selected_title">No items chosen yet</string>
+    <string name="share_none_selected_body">Hold photos in Photos to choose what to send, or tap Receive below.</string>
+    <string name="share_change">Change</string>
+    <string name="share_choose">Choose</string>
+    <string name="share_phones_nearby">Phones nearby</string>
+    <string name="share_ready_to_receive">Ready to receive</string>
+    <string name="share_searching_phones">Looking for nearby phones...</string>
+    <string name="share_no_phones_title">No phones found yet</string>
+    <string name="share_no_phones_body">Open Receive on the other phone and keep it close.</string>
+    <string name="share_grant_permissions">Allow nearby access</string>
+    <string name="share_hint">Tap Receive on the other phone, then scan its code. Locked end to end, no internet.</string>
+    <string name="share_receive_button">Receive on this phone</string>
+    <string name="share_other_apps_button">Share to other apps</string>
+    <string name="share_scan_qr_button">Scan pairing code</string>
+    <string name="share_menu_another_phone">Another phone</string>
+    <string name="share_menu_another_phone_sub">Nearby, no internet</string>
+    <string name="share_menu_other_apps">Other apps</string>
+    <string name="share_menu_other_apps_sub">WhatsApp, Gmail, others</string>
+    <string name="selection_action_share">Share</string>
+    <string name="viewer_action_share">Share</string>
+
+    <!-- Receive (Secure pairing) -->
+    <string name="receive_title">Receive</string>
+    <string name="receive_scan_heading">Scan this with the other phone</string>
+    <string name="receive_expires_in">New code every time. Expires in %1$s.</string>
+    <string name="receive_expired">Code expired. Tap to make a new one.</string>
+    <string name="receive_refresh">New code</string>
+    <string name="receive_sec_1_title">Encrypted on the sending phone</string>
+    <string name="receive_sec_1_sub">256-bit, with a new key for each transfer</string>
+    <string name="receive_sec_2_title">Opens only on this phone</string>
+    <string name="receive_sec_2_sub">Anyone nearby sees scrambled data</string>
+    <string name="receive_sec_3_title">Checked after it arrives</string>
+    <string name="receive_sec_3_sub">Damaged or changed files are rejected</string>
+    <string name="receive_see_transfer">See the transfer</string>
+
+    <!-- QR Scanner -->
+    <string name="qr_scan_title">Scan code</string>
+    <string name="qr_scan_hint">Point at the QR code on the receiving phone</string>
+    <string name="qr_scan_permission_title">Allow camera to scan code</string>
+    <string name="qr_scan_permission_body">Memory uses the camera only to read the pairing QR code. Nothing is recorded or uploaded.</string>
+    <string name="qr_scan_allow">Allow camera</string>
+    <string name="qr_scan_invalid">That code is not valid or has expired.</string>
+
+    <!-- Transfer progress -->
+    <string name="transfer_to_title">To %1$s</string>
+    <string name="transfer_from_title">From %1$s</string>
+    <string name="transfer_waiting">Waiting for transfer</string>
+    <string name="transfer_connecting">Connecting securely...</string>
+    <string name="transfer_encrypting">Encrypting and sending...</string>
+    <string name="transfer_receiving">Receiving and checking...</string>
+    <string name="transfer_done_sent">Sent %1$d items safely</string>
+    <string name="transfer_done_received">Saved %1$d verified items</string>
+    <string name="transfer_cancelled">Transfer cancelled</string>
+    <string name="transfer_failed">Transfer failed. Originals kept safe.</string>
+    <string name="transfer_items_progress">%1$d of %2$d items</string>
+    <string name="transfer_bytes_progress">%1$s of %2$s</string>
+    <string name="transfer_lock_note">Locked so only this phone can open it. Codes must match.</string>
+    <string name="transfer_rejected_corrupt">Damaged file rejected</string>
+
+    <!-- Share the app -->
+    <string name="share_app_title">Share app</string>
+    <string name="share_app_row_title">Share Memory</string>
+    <string name="share_app_row_subtitle">Send this app to another phone offline</string>
+    <string name="share_app_version_meta">Version %1$s, Android 11 and above</string>
+    <string name="share_app_quick_share">Quick Share</string>
+    <string name="share_app_quick_share_sub">New phone nearby, no internet</string>
+    <string name="share_app_has_memory">Phone that has Memory</string>
+    <string name="share_app_has_memory_sub">Send it this version as an update</string>
+    <string name="share_app_whatsapp">WhatsApp</string>
+    <string name="share_app_whatsapp_sub">Goes as a document</string>
+    <string name="share_app_other">Other apps</string>
+    <string name="share_app_other_sub">Drive, Telegram, Bluetooth and more</string>
+    <string name="share_app_steps_heading">On the other phone</string>
+    <string name="share_app_step_1">Open the file you received</string>
+    <string name="share_app_step_2">Allow the install when Android asks</string>
+    <string name="share_app_step_3">Open Memory and follow the guide</string>
+    <string name="share_app_footer">Only the app is sent, never your photos or vault. Gmail blocks app files, so put it on Drive and email the link.</string>
+    <string name="share_app_preparing">Preparing app file...</string>
+    <string name="share_app_failed">Could not prepare the app file to share.</string>
+    <string name="share_app_whatsapp_missing">WhatsApp is not installed. Opening share menu instead.</string>
+
+    <!-- Albums: Suggested Event Stories & Trash shortcut -->
+    <string name="albums_stories_heading">Stories</string>
+    <string name="albums_trash_card_title">Trash</string>
+    <string name="albums_trash_card_empty">Empty · kept for 60 days</string>
+    <string name="albums_trash_card_count">%1$d items · kept for 60 days</string>
+
+    <!-- Phase 4: Vault & Encryption -->
+    <string name="vault_title">Vault</string>
+    <string name="vault_pull_keep_holding">Keep holding</string>
+    <string name="vault_pull_release">Release to open Vault</string>
+    <string name="vault_setup_title">Create your Vault PIN</string>
+    <string name="vault_setup_confirm_title">Confirm your PIN</string>
+    <string name="vault_setup_body">6-digit PIN derived with Argon2id. Stored only on this phone.</string>
+    <string name="vault_setup_mismatch">PINs did not match. Try again.</string>
+    <string name="vault_unlock_title">Enter your PIN</string>
+    <string name="vault_unlock_wrong">Wrong PIN. Try again.</string>
+    <string name="vault_unlock_locked_out">Too many tries. Wait %1$d seconds.</string>
+    <string name="vault_use_recovery">Use recovery code</string>
+    <string name="vault_recovery_save_title">Save your recovery code</string>
+    <string name="vault_recovery_save_body">Write this down somewhere safe. It is the only way to unlock Vault if you forget your PIN.</string>
+    <string name="vault_recovery_saved_cta">I saved it</string>
+    <string name="vault_recovery_enter_title">Enter recovery code</string>
+    <string name="vault_recovery_hint">XXXX-XXXX-XXXX-XXXX</string>
+    <string name="vault_recovery_wrong">That recovery code did not match.</string>
+    <string name="vault_locked_albums">Locked albums</string>
+    <string name="vault_all_locked_items">All locked items</string>
+    <string name="vault_add_button">Add photos and videos</string>
+    <string name="vault_empty_title">Your Vault is locked and ready</string>
+    <string name="vault_empty_body">Move private photos or videos here. Each file is encrypted with AES-256-GCM and checked by SHA-256 before removing the original.</string>
+    <string name="vault_hide_action">Hide</string>
+    <string name="vault_unhide_action">Move out</string>
+    <string name="vault_moved_in_msg">%1$d locked inside Vault</string>
+    <string name="vault_moved_out_msg">%1$d moved back to Photos</string>
+    <string name="vault_encrypt_progress_title">Encrypting item</string>
+    <string name="vault_encrypt_progress_sub">%1$s of %2$s. Original kept until checked.</string>
+    <string name="vault_encrypt_failed">Could not encrypt or verify file. Original kept safe.</string>
+    <string name="vault_locked_msg">Vault locked</string>
+    <string name="cd_vault_lock">Lock Vault</string>
+    <string name="cd_vault_fingerprint">Unlock with fingerprint</string>
+    <string name="cd_vault_backspace">Delete last digit</string>
+    <string name="vault_biometric_title">Unlock Vault</string>
+    <string name="vault_biometric_subtitle">Verify to open your private Vault</string>
+
+    <!-- Automatic Encryption Settings (11-Automatic-encryption) -->
+    <string name="encryption_title">Encryption</string>
+    <string name="encryption_row_title">Encryption</string>
+    <string name="encryption_row_subtitle">Automatic folder lock &amp; Vault backup safety</string>
+    <string name="encryption_count_sub">of %1$d photos and videos encrypted</string>
+    <string name="encryption_charging_note">Large videos continue while charging</string>
+    <string name="encryption_new_items_title">Encrypt new items</string>
+    <string name="encryption_new_items_sub">As soon as Android allows</string>
+    <string name="encryption_folders_heading">Folders to encrypt</string>
+    <string name="encryption_remove_heading">Remove unencrypted originals</string>
+    <string name="encryption_remove_after_backup">After backup</string>
+    <string name="encryption_remove_never">Never</string>
+    <string name="encryption_remove_note">Originals stay until your encrypted backup is checked.</string>
+    <string name="encryption_open_vault_row">Private Vault</string>
+    <string name="encryption_open_vault_sub">PIN-locked encrypted photos and videos</string>
 </resources>

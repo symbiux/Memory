@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -84,6 +85,7 @@ import com.example.R
 import com.symbiux.memory.data.media.MediaItem
 import com.symbiux.memory.data.media.formatDuration
 import com.symbiux.memory.data.media.formatFileSize
+import com.symbiux.memory.ui.components.ShareMenuCard
 import com.symbiux.memory.ui.theme.FloatingPillDark
 import com.symbiux.memory.ui.theme.LocalReduceMotion
 import kotlinx.coroutines.launch
@@ -105,6 +107,8 @@ fun MediaViewerScreen(
     placeNames: Map<Long, String> = emptyMap(),
     onSetFavourite: (MediaItem, Boolean) -> Unit,
     onDeleteItem: (MediaItem) -> Unit,
+    onShareAnotherPhone: (MediaItem) -> Unit = {},
+    onShareOtherApps: (MediaItem) -> Unit = {},
     onShowMessage: (text: String, actionLabel: String?, onAction: (() -> Unit)?) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -122,6 +126,7 @@ fun MediaViewerScreen(
 
     var controlsVisible by remember { mutableStateOf(true) }
     var showDetails by remember { mutableStateOf(false) }
+    var showShareMenu by remember { mutableStateOf(false) }
     var isCurrentZoomed by remember { mutableStateOf(false) }
 
     val openProgress = remember { Animatable(if (reduceMotion) 1f else 0f) }
@@ -355,26 +360,51 @@ fun MediaViewerScreen(
                     }
                 }
 
-                // Floating dark pill action bar: Favourite, Info, Delete.
+                if (showShareMenu) {
+                    ShareMenuCard(
+                        onAnotherPhone = {
+                            showShareMenu = false
+                            onShareAnotherPhone(currentItem)
+                        },
+                        onOtherApps = {
+                            showShareMenu = false
+                            onShareOtherApps(currentItem)
+                        },
+                        modifier = Modifier
+                            .align(Alignment.Start)
+                            .padding(horizontal = 24.dp)
+                    )
+                }
+
+                // Floating dark pill action bar: Share, Favourite, Info, Delete.
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = FloatingPillDark,
                     modifier = Modifier
-                        .padding(horizontal = 24.dp)
-                        .widthIn(max = 360.dp)
+                        .padding(horizontal = 18.dp)
+                        .widthIn(max = 400.dp)
                         .fillMaxWidth()
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
+                        ViewerPillAction(
+                            icon = Icons.Outlined.Share,
+                            label = stringResource(R.string.viewer_action_share),
+                            tint = Color.White,
+                            testTag = "viewer_share_button",
+                            onClick = { showShareMenu = !showShareMenu },
+                            modifier = Modifier.weight(1f)
+                        )
                         ViewerPillAction(
                             icon = if (isCurrentFav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                             label = stringResource(R.string.viewer_action_favourite),
                             tint = if (isCurrentFav) Color(0xFFFF5C77) else Color.White,
                             testTag = "viewer_favourite_button",
                             onClick = {
+                                showShareMenu = false
                                 val nextFav = !isCurrentFav
                                 val target = currentItem
                                 onSetFavourite(target, nextFav)
@@ -390,7 +420,10 @@ fun MediaViewerScreen(
                             label = stringResource(R.string.viewer_action_info),
                             tint = Color.White,
                             testTag = "viewer_details_button",
-                            onClick = { showDetails = true },
+                            onClick = {
+                                showShareMenu = false
+                                showDetails = true
+                            },
                             modifier = Modifier.weight(1f)
                         )
                         ViewerPillAction(
@@ -398,7 +431,10 @@ fun MediaViewerScreen(
                             label = stringResource(R.string.viewer_action_delete),
                             tint = Color.White,
                             testTag = "viewer_delete_button",
-                            onClick = { onDeleteItem(currentItem) },
+                            onClick = {
+                                showShareMenu = false
+                                onDeleteItem(currentItem)
+                            },
                             modifier = Modifier.weight(1f)
                         )
                     }

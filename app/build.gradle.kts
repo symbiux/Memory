@@ -36,8 +36,8 @@ android {
     // Android 11 minimum, as specified.
     minSdk = 30
     targetSdk = 37
-    versionCode = 3
-    versionName = "0.3.0-phase2"
+    versionCode = 5
+    versionName = "0.5.0-phase4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -155,6 +155,12 @@ abstract class GenerateLicencesAssetTask : DefaultTask() {
     group.startsWith("com.google.android.gms") ->
       "Android Software Development Kit License" to
         "Licensed under the Google APIs / Android SDK Terms of Service for on-device Nearby Connections."
+    group.startsWith("com.google.zxing") ->
+      "Apache License 2.0" to
+        "ZXing (QR code generation and scanning only). Licensed under the Apache License, Version 2.0."
+    group.startsWith("org.bouncycastle") ->
+      "MIT-style Bouncy Castle License" to
+        "Bouncy Castle (used strictly for Argon2id PIN key derivation). Licensed under the Bouncy Castle License."
     group.startsWith("androidx.") || group.startsWith("org.jetbrains.") || group.startsWith("com.google.") ->
       "Apache License 2.0" to
         "Licensed under the Apache License, Version 2.0. You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0."
@@ -326,9 +332,18 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
 
-  // Debug-only Nearby Connections for the Phase 0 two-phone 100 MB test screen.
-  // Becomes a main dependency in Phase 3 (Share).
-  debugImplementation(libs.play.services.nearby)
+  // Offline phone-to-phone sharing (Phase 3 Share).
+  implementation(libs.play.services.nearby)
+
+  // CameraX + ZXing (QR code generation and scanning only, Phase 3 Share).
+  implementation(libs.androidx.camera.core)
+  implementation(libs.androidx.camera.camera2)
+  implementation(libs.androidx.camera.lifecycle)
+  implementation(libs.androidx.camera.view)
+  implementation(libs.zxing.core)
+
+  // Argon2id key derivation only for PIN-protected Vault (Phase 4 Vault).
+  implementation(libs.bouncycastle.prov)
 
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

@@ -8,14 +8,19 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.symbiux.memory.data.MemoryAppContainer
+import com.symbiux.memory.data.EncryptionSettings
 import com.symbiux.memory.data.MemoryRepository
 import com.symbiux.memory.data.StorageState
 import com.symbiux.memory.data.albums.AlbumClassifier
 import com.symbiux.memory.data.albums.AutoAlbumSummary
+import com.symbiux.memory.data.albums.EventStoriesGenerator
+import com.symbiux.memory.data.albums.EventStory
 import com.symbiux.memory.data.db.AlbumEntity
 import com.symbiux.memory.data.db.AlbumMediaEntity
 import com.symbiux.memory.data.db.MediaPlaceEntity
 import com.symbiux.memory.data.db.TrashItemEntity
+import com.symbiux.memory.data.db.VaultAlbumEntity
+import com.symbiux.memory.data.db.VaultItemEntity
 import com.symbiux.memory.data.media.MediaAccessState
 import com.symbiux.memory.data.media.MediaCounts
 import com.symbiux.memory.data.media.MediaFilter
@@ -24,8 +29,17 @@ import com.symbiux.memory.data.media.MediaPermissionHelper
 import com.symbiux.memory.data.media.MediaStoreReader
 import com.symbiux.memory.data.places.CityCoordinate
 import com.symbiux.memory.data.places.PlacesLookup
+import com.symbiux.memory.data.share.NearbyPhone
+import com.symbiux.memory.data.share.NearbyShareManager
+import com.symbiux.memory.data.share.SharePairingSession
+import com.symbiux.memory.data.share.TransferState
 import com.symbiux.memory.data.trash.PrepareTrashResult
 import com.symbiux.memory.data.trash.TrashManager
+import com.symbiux.memory.data.vault.PrepareVaultResult
+import com.symbiux.memory.data.vault.VaultEncryptProgress
+import com.symbiux.memory.data.vault.VaultKeyManager
+import com.symbiux.memory.data.vault.VaultManager
+import java.io.File
 import com.symbiux.memory.ui.theme.AccentOption
 import com.symbiux.memory.ui.theme.CustomizeSettings
 import com.symbiux.memory.ui.theme.ThemeMode
@@ -70,6 +84,14 @@ class MemoryViewModel(
         .flatMapLatest { state -> flowOf((state as? StorageState.Ready)?.trashManager) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    private val activeVaultKeyManager: StateFlow<VaultKeyManager?> = storageState
+        .flatMapLatest { state -> flowOf((state as? StorageState.Ready)?.vaultKeyManager) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val activeVaultManager: StateFlow<VaultManager?> = storageState
+        .flatMapLatest { state -> flowOf((state as? StorageState.Ready)?.vaultManager) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     val customizeSettings: StateFlow<CustomizeSettings> = activeRepository
         .flatMapLatest { repo -> repo?.customizeSettings ?: flowOf(CustomizeSettings()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, CustomizeSettings())
@@ -111,6 +133,36 @@ class MemoryViewModel(
         .flatMapLatest { repo -> repo?.activeTrashItems ?: flowOf(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    // Phase 4: Private Vault & Automatic Encryption flows.
+    val vaultAlbums: StateFlow<List<VaultAlbumEntity>> = activeRepository
+        .flatMapLatest { repo -> repo?.vaultAlbums ?: flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val vaultLockedItems: StateFlow<List<VaultItemEntity>> = activeRepository
+        .flatMapLatest { repo -> repo?.vaultLockedItems ?: flowOf(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val encryptionSettings: StateFlow<EncryptionSettings> = activeRepository
+        .flatMapLatest { repo -> repo?.encryptionSettings ?: flowOf(EncryptionSettings()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, EncryptionSettings())
+
+    // Unlocked master key lives strictly in memory and is zeroed out on lock / background.
+    private var vaultMasterKey: ByteArray? = null
+    private val _vaultConfigured = MutableStateFlow(false)
+    val vaultConfigured: StateFlow<Boolean> = _vaultConfigured.asStateFlow()
+    private val _vaultUnlocked = MutableStateFlow(false)
+    val vaultUnlocked: StateFlow<Boolean> = _vaultUnlocked.asStateFlow()
+    private val _vaultBusy = MutableStateFlow(false)
+    val vaultBusy: StateFlow<Boolean> = _vaultBusy.asStateFlow()
+    private val _vaultError = MutableStateFlow<String?>(null)
+    val vaultError: StateFlow<String?> = _vaultError.asStateFlow()
+    private val _vaultLockoutSeconds = MutableStateFlow(0)
+    val vaultLockoutSeconds: StateFlow<Int> = _vaultLockoutSeconds.asStateFlow()
+    private val _vaultRecoveryCode = MutableStateFlow<String?>(null)
+    val vaultRecoveryCode: StateFlow<String?> = _vaultRecoveryCode.asStateFlow()
+    private val _vaultEncryptProgress = MutableStateFlow(VaultEncryptProgress())
+    val vaultEncryptProgress: StateFlow<VaultEncryptProgress> = _vaultEncryptProgress.asStateFlow()
+
     private val _accessState = MutableStateFlow(MediaPermissionHelper.currentAccessState(application))
     val accessState: StateFlow<MediaAccessState> = _accessState.asStateFlow()
 
@@ -128,6 +180,15 @@ class MemoryViewModel(
 
     private val _selectedIds = MutableStateFlow<Set<Long>>(emptySet())
     val selectedIds: StateFlow<Set<Long>> = _selectedIds.asStateFlow()
+
+    // Phase 3 offline Share queue and Nearby Connections flows.
+    val shareManager: NearbyShareManager = container.nearbyShareManager
+    private val _shareQueue = MutableStateFlow<List<MediaItem>>(emptyList())
+    val shareQueue: StateFlow<List<MediaItem>> = _shareQueue.asStateFlow()
+    val nearbyPhones: StateFlow<List<NearbyPhone>> = shareManager.nearbyPhones
+    val isDiscoveringPhones: StateFlow<Boolean> = shareManager.isDiscovering
+    val activeReceiveSession: StateFlow<SharePairingSession?> = shareManager.activeReceiveSession
+    val transferState: StateFlow<TransferState> = shareManager.transferState
 
     private val _isLoadingMedia = MutableStateFlow(false)
     val isLoadingMedia: StateFlow<Boolean> = _isLoadingMedia.asStateFlow()
@@ -190,8 +251,24 @@ class MemoryViewModel(
             .map { it.key to it.value }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // Offline suggested event Stories built purely from local dates, cities, and video highlights.
+    val stories: StateFlow<List<EventStory>> = combine(
+        _allLoadedItems,
+        placeNames
+    ) { items, places ->
+        EventStoriesGenerator.generateStories(items, places)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     init {
         viewModelScope.launch { container.openStorage() }
+        viewModelScope.launch {
+            activeVaultKeyManager.collect { km ->
+                if (km != null) {
+                    _vaultConfigured.value = km.isConfigured()
+                    _vaultLockoutSeconds.value = km.remainingLockoutSeconds()
+                }
+            }
+        }
         refreshMediaAccess()
     }
 
@@ -447,9 +524,203 @@ class MemoryViewModel(
         viewModelScope.launch { repo.completeOnboarding() }
     }
 
+    // --- Phase 3 Share ---
+
+    fun setShareQueue(items: List<MediaItem>) {
+        _shareQueue.value = items
+    }
+
+    fun startNearbyDiscovery() {
+        shareManager.startDiscovery()
+    }
+
+    fun stopNearbyDiscovery() {
+        shareManager.stopDiscovery()
+    }
+
+    fun startReceiveSession(): SharePairingSession = shareManager.startReceiveSession()
+
+    fun sendToSession(session: SharePairingSession): Boolean =
+        shareManager.connectAndSend(session, _shareQueue.value)
+
+    fun cancelShareTransfer() {
+        shareManager.cancelTransfer()
+    }
+
+    fun finishShareSession() {
+        shareManager.stopAll()
+        reloadMedia()
+    }
+
+    // --- Phase 4: Private Vault & Encryption ---
+
+    fun clearVaultError() {
+        _vaultError.value = null
+    }
+
+    fun refreshVaultStatus() {
+        val km = activeVaultKeyManager.value ?: return
+        viewModelScope.launch {
+            _vaultConfigured.value = km.isConfigured()
+            _vaultLockoutSeconds.value = km.remainingLockoutSeconds()
+        }
+    }
+
+    fun setupVaultPin(pin: String) {
+        val km = activeVaultKeyManager.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            _vaultBusy.value = true
+            _vaultError.value = null
+            try {
+                val res = km.setupVault(pin)
+                vaultMasterKey?.fill(0)
+                vaultMasterKey = res.masterKeyBytes
+                _vaultConfigured.value = true
+                _vaultRecoveryCode.value = res.recoveryCode
+            } catch (_: Exception) {
+                _vaultError.value = "Could not create Vault PIN."
+            } finally {
+                _vaultBusy.value = false
+            }
+        }
+    }
+
+    fun confirmRecoverySaved() {
+        _vaultRecoveryCode.value = null
+        if (vaultMasterKey != null) {
+            _vaultUnlocked.value = true
+        }
+    }
+
+    fun unlockVaultWithPin(pin: String, wrongMsg: String) {
+        val km = activeVaultKeyManager.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            _vaultBusy.value = true
+            _vaultError.value = null
+            when (val res = km.unlockWithPin(pin)) {
+                is VaultKeyManager.UnlockResult.Success -> {
+                    vaultMasterKey?.fill(0)
+                    vaultMasterKey = res.masterKeyBytes
+                    _vaultLockoutSeconds.value = 0
+                    _vaultUnlocked.value = true
+                }
+                is VaultKeyManager.UnlockResult.WrongCredential -> {
+                    _vaultError.value = wrongMsg
+                }
+                is VaultKeyManager.UnlockResult.LockedOut -> {
+                    _vaultLockoutSeconds.value = res.waitSeconds
+                }
+            }
+            _vaultBusy.value = false
+        }
+    }
+
+    fun unlockVaultWithRecovery(code: String, wrongMsg: String) {
+        val km = activeVaultKeyManager.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            _vaultBusy.value = true
+            _vaultError.value = null
+            when (val res = km.unlockWithRecoveryCode(code)) {
+                is VaultKeyManager.UnlockResult.Success -> {
+                    vaultMasterKey?.fill(0)
+                    vaultMasterKey = res.masterKeyBytes
+                    _vaultLockoutSeconds.value = 0
+                    _vaultUnlocked.value = true
+                }
+                is VaultKeyManager.UnlockResult.WrongCredential -> {
+                    _vaultError.value = wrongMsg
+                }
+                is VaultKeyManager.UnlockResult.LockedOut -> {
+                    _vaultLockoutSeconds.value = res.waitSeconds
+                }
+            }
+            _vaultBusy.value = false
+        }
+    }
+
+    fun lockVault() {
+        vaultMasterKey?.fill(0)
+        vaultMasterKey = null
+        _vaultUnlocked.value = false
+        _vaultRecoveryCode.value = null
+        _vaultError.value = null
+        activeVaultManager.value?.clearPreviewCache()
+    }
+
+    suspend fun decryptVaultPreview(entry: VaultItemEntity): File? {
+        val key = vaultMasterKey ?: return null
+        val manager = activeVaultManager.value ?: return null
+        return manager.decryptToTempFile(entry, key)
+    }
+
+    fun createVaultAlbum(name: String) {
+        val repo = activeRepository.value ?: return
+        viewModelScope.launch { repo.createVaultAlbum(name) }
+    }
+
+    suspend fun prepareHideToVault(items: List<MediaItem>): PrepareVaultResult {
+        val manager = activeVaultManager.value ?: return PrepareVaultResult.Failed
+        val key = vaultMasterKey ?: return PrepareVaultResult.VaultLocked
+        return manager.prepareEncryptedCopies(
+            items = items,
+            masterKeyBytes = key,
+            onProgress = { _vaultEncryptProgress.value = it }
+        )
+    }
+
+    fun buildVaultDeleteRequest(uris: List<Uri>): PendingIntent? =
+        activeVaultManager.value?.buildDeleteRequest(uris)
+
+    fun confirmHideToVault(entries: List<VaultItemEntity>, onDone: () -> Unit) {
+        val manager = activeVaultManager.value ?: return
+        viewModelScope.launch {
+            manager.markLockedAfterDeleteApproved(entries)
+            _selectedIds.value = emptySet()
+            reloadMedia()
+            onDone()
+        }
+    }
+
+    fun cancelHideToVault(entries: List<VaultItemEntity>) {
+        val manager = activeVaultManager.value ?: return
+        viewModelScope.launch { manager.discardPendingCopies(entries) }
+    }
+
+    fun moveOutFromVault(entry: VaultItemEntity, onDone: (Int) -> Unit) {
+        val manager = activeVaultManager.value ?: return
+        val key = vaultMasterKey ?: return
+        viewModelScope.launch {
+            val count = manager.moveOutToPhotos(listOf(entry), key)
+            if (count > 0) reloadMedia()
+            withContext(Dispatchers.Main) { onDone(count) }
+        }
+    }
+
+    fun setAutoEncryptNewItems(enabled: Boolean) {
+        viewModelScope.launch { activeRepository.value?.setAutoEncryptNewItems(enabled) }
+    }
+
+    fun setEncryptCamera(enabled: Boolean) {
+        viewModelScope.launch { activeRepository.value?.setEncryptCamera(enabled) }
+    }
+
+    fun setEncryptWhatsApp(enabled: Boolean) {
+        viewModelScope.launch { activeRepository.value?.setEncryptWhatsApp(enabled) }
+    }
+
+    fun setEncryptDownloads(enabled: Boolean) {
+        viewModelScope.launch { activeRepository.value?.setEncryptDownloads(enabled) }
+    }
+
+    fun setRemoveOriginalsAfterBackup(afterBackup: Boolean) {
+        viewModelScope.launch { activeRepository.value?.setRemoveOriginalsAfterBackup(afterBackup) }
+    }
+
     override fun onCleared() {
         super.onCleared()
         stopMediaObserver()
+        shareManager.stopAll()
+        lockVault()
     }
 
     class Factory(

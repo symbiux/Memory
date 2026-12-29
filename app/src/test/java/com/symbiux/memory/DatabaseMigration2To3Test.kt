@@ -49,9 +49,13 @@ class DatabaseMigration2To3Test {
             v2Db.version = 2
         }
 
-        // Open through Room v3 using our real MIGRATION_2_3.
+        // Open through Room v4 using the full non-destructive migration chain.
         val migrated = Room.databaseBuilder(context, MemoryDatabase::class.java, dbName)
-            .addMigrations(MemoryDatabase.MIGRATION_1_2, MemoryDatabase.MIGRATION_2_3)
+            .addMigrations(
+                MemoryDatabase.MIGRATION_1_2,
+                MemoryDatabase.MIGRATION_2_3,
+                MemoryDatabase.MIGRATION_3_4
+            )
             .allowMainThreadQueries()
             .build()
 

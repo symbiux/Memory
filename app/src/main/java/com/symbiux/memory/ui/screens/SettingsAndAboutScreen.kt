@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -67,6 +68,8 @@ fun SettingsAndAboutScreen(
     onSaveTestNote: (String) -> Unit,
     onOpenCustomize: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenEncryption: () -> Unit = {},
+    onOpenShareApp: () -> Unit = {},
     onOpenAbout: () -> Unit,
     onOpenDebugNearby: () -> Unit,
     onBack: () -> Unit,
@@ -167,18 +170,28 @@ fun SettingsAndAboutScreen(
                 }
             }
 
-            // Privacy section: Offline status
+            // Privacy section: Encryption & Offline status (Vault opens only via pull-down on Photos)
             item {
                 SettingsGroupHeader(stringResource(R.string.settings_section_privacy))
                 SettingsGroupCard {
-                    SettingsRow(
-                        icon = Icons.Outlined.Shield,
-                        title = stringResource(R.string.settings_permissions_title),
-                        subtitle = stringResource(R.string.settings_permissions_subtitle),
-                        showChevron = false,
-                        testTag = "settings_internet_row",
-                        onClick = onOpenAbout
-                    )
+                    Column {
+                        SettingsRow(
+                            icon = Icons.Outlined.Shield,
+                            title = stringResource(R.string.encryption_row_title),
+                            subtitle = stringResource(R.string.encryption_row_subtitle),
+                            testTag = "settings_encryption_row",
+                            onClick = onOpenEncryption
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                        SettingsRow(
+                            icon = Icons.Outlined.Shield,
+                            title = stringResource(R.string.settings_permissions_title),
+                            subtitle = stringResource(R.string.settings_permissions_subtitle),
+                            showChevron = false,
+                            testTag = "settings_internet_row",
+                            onClick = onOpenAbout
+                        )
+                    }
                 }
             }
 
@@ -186,13 +199,23 @@ fun SettingsAndAboutScreen(
             item {
                 SettingsGroupHeader(stringResource(R.string.settings_section_about))
                 SettingsGroupCard {
-                    SettingsRow(
-                        icon = Icons.Outlined.Info,
-                        title = stringResource(R.string.settings_about_title),
-                        subtitle = stringResource(R.string.settings_about_subtitle, BuildConfig.VERSION_NAME),
-                        testTag = "settings_about_row",
-                        onClick = onOpenAbout
-                    )
+                    Column {
+                        SettingsRow(
+                            icon = Icons.Outlined.SystemUpdateAlt,
+                            title = stringResource(R.string.share_app_row_title),
+                            subtitle = stringResource(R.string.share_app_row_subtitle),
+                            testTag = "settings_share_app_row",
+                            onClick = onOpenShareApp
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                        SettingsRow(
+                            icon = Icons.Outlined.Info,
+                            title = stringResource(R.string.settings_about_title),
+                            subtitle = stringResource(R.string.settings_about_subtitle, BuildConfig.VERSION_NAME),
+                            testTag = "settings_about_row",
+                            onClick = onOpenAbout
+                        )
+                    }
                 }
             }
 

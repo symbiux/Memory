@@ -213,3 +213,82 @@ interface TrashDao {
     @Query("DELETE FROM trash_items WHERE id = :id")
     suspend fun deleteById(id: String)
 }
+
+// Locked albums inside the private Vault (Phase 4).
+@Entity(tableName = "vault_albums")
+data class VaultAlbumEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val createdAtMillis: Long
+)
+
+// Recovery journal and index for encrypted files stored inside the Vault.
+// States:
+// - COPYING: encryption started (not verified yet).
+// - VERIFIED: encrypted copy written, flushed, and SHA-256 verified before removing original.
+// - LOCKED: original removed after user approval; file lives safely encrypted in Vault.
+// - RESTORING: decrypting back to Photos and verifying before removing Vault copy.
+@Entity(tableName = "vault_items")
+data class VaultItemEntity(
+    @PrimaryKey val id: String,
+    val vaultAlbumId: Long? = null,
+    val originalMediaId: Long,
+    val originalUri: String,
+    val encryptedFilePath: String,
+    val displayName: String,
+    val mimeType: String,
+    val isVideo: Boolean,
+    val dateMillis: Long,
+    val sizeBytes: Long,
+    val width: Int,
+    val height: Int,
+    val durationMillis: Long,
+    val relativePath: String,
+    val plainSha256: String,
+    val state: String,
+    val addedAtMillis: Long
+) {
+    companion object {
+        const val STATE_COPYING = "COPYING"
+        const val STATE_VERIFIED = "VERIFIED"
+        const val STATE_LOCKED = "LOCKED"
+        const val STATE_RESTORING = "RESTORING"
+    }
+}
+
+@Dao
+interface VaultDao {
+    @Query("SELECT * FROM vault_albums ORDER BY createdAtMillis ASC")
+    fun observeVaultAlbums(): Flow<List<VaultAlbumEntity>>
+
+    @Insert
+    suspend fun insertVaultAlbum(album: VaultAlbumEntity): Long
+
+    @Query("DELETE FROM vault_albums WHERE id = :albumId")
+    suspend fun deleteVaultAlbum(albumId: Long)
+
+    @Query("UPDATE vault_items SET vaultAlbumId = NULL WHERE vaultAlbumId = :albumId")
+    suspend fun clearAlbumFromItems(albumId: Long)
+
+    @Query("SELECT * FROM vault_items WHERE state = 'LOCKED' ORDER BY addedAtMillis DESC")
+    fun observeLockedItems(): Flow<List<VaultItemEntity>>
+
+    @Query("SELECT * FROM vault_items WHERE state = 'LOCKED' ORDER BY addedAtMillis DESC")
+    suspend fun getLockedItems(): List<VaultItemEntity>
+
+    @Query("SELECT * FROM vault_items")
+    suspend fun getAllJournalEntries(): List<VaultItemEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertItem(item: VaultItemEntity)
+
+    @Query("UPDATE vault_items SET state = :state WHERE id = :id")
+    suspend fun updateState(id: String, state: String)
+
+    @Query("UPDATE vault_items SET vaultAlbumId = :albumId WHERE id = :id")
+    suspend fun assignToAlbum(id: String, albumId: Long?)
+
+    @Query("DELETE FROM vault_items WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+

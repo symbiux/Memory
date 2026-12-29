@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,7 +46,9 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -64,19 +67,30 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -98,6 +112,7 @@ import com.symbiux.memory.data.media.SelectionTypeFilter
 import com.symbiux.memory.data.media.formatDuration
 import com.symbiux.memory.data.media.formatSelectionSummary
 import com.symbiux.memory.ui.components.CircularIconButton
+import com.symbiux.memory.ui.components.ShareMenuCard
 import com.symbiux.memory.ui.theme.CustomizeSettings
 import com.symbiux.memory.ui.theme.FloatingPillDark
 import com.symbiux.memory.ui.theme.FloatingPillLight
@@ -128,9 +143,13 @@ fun GalleryScreen(
     onOpenSettings: () -> Unit,
     onOpenItem: (index: Int, sourceBounds: Rect?) -> Unit,
     onSelectionChange: (Set<Long>) -> Unit,
+    onSelectionShareAnotherPhone: () -> Unit = {},
+    onSelectionShareOtherApps: () -> Unit = {},
     onSelectionAddToAlbum: () -> Unit,
+    onSelectionHide: () -> Unit = {},
     onSelectionFavourite: () -> Unit,
     onSelectionDelete: () -> Unit,
+    onPullOpenVault: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isSelectionMode = selectedIds.isNotEmpty()
@@ -201,10 +220,177 @@ fun GalleryScreen(
         items.filter { it.id in selectedIds }
     }
 
-    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    // Pull-down-to-open-Vault reveal state matching 10-Pull-to-open-vault mockup.
+    // This is the ONLY way to open the Vault — works from grid overscroll, header drag,
+    // and empty/no-permission screens, opening on release or after holding at 100%.
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val latestOnPullOpenVault by rememberUpdatedState(onPullOpenVault)
+    val maxPullPx = with(density) { 164.dp.toPx() }
+    val triggerPullPx = with(density) { 96.dp.toPx() }
+    var vaultPullPx by remember { mutableFloatStateOf(0f) }
+    var vaultTriggeredThisPull by remember { mutableStateOf(false) }
+    var lastHapticReady by remember { mutableStateOf(false) }
+    val pullProgress = (vaultPullPx / triggerPullPx).coerceIn(0f, 1f)
+    val isPullEnabled = !isSelectionMode && !searchExpanded
+
+    fun fireOpenVaultOnce() {
+        if (!vaultTriggeredThisPull) {
+            vaultTriggeredThisPull = true
+            vaultPullPx = 0f
+            lastHapticReady = false
+            latestOnPullOpenVault()
+        }
+    }
+
+    fun updatePullDelta(deltaY: Float): Float {
+        if (!isPullEnabled) return 0f
+        if (deltaY > 0f) {
+            val next = (vaultPullPx + deltaY * 0.78f).coerceIn(0f, maxPullPx)
+            vaultPullPx = next
+            val readyNow = next >= triggerPullPx
+            if (readyNow && !lastHapticReady) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+            lastHapticReady = readyNow
+            return deltaY
+        } else if (deltaY < 0f && vaultPullPx > 0f) {
+            val next = (vaultPullPx + deltaY).coerceIn(0f, maxPullPx)
+            val used = next - vaultPullPx
+            vaultPullPx = next
+            if (next < triggerPullPx) lastHapticReady = false
+            return used
+        }
+        return 0f
+    }
+
+    fun settlePull() {
+        if (vaultPullPx >= triggerPullPx && isPullEnabled) {
+            fireOpenVaultOnce()
+        } else {
+            vaultPullPx = 0f
+            lastHapticReady = false
+        }
+        vaultTriggeredThisPull = false
+    }
+
+    // Hold-to-open: if the user keeps pulling at 100% for 350ms, open Vault automatically.
+    LaunchedEffect(pullProgress >= 1f, isPullEnabled) {
+        if (isPullEnabled && pullProgress >= 1f && !vaultTriggeredThisPull) {
+            delay(350L)
+            if (vaultPullPx >= triggerPullPx) {
+                fireOpenVaultOnce()
+            }
+        }
+    }
+
+    val vaultNestedScroll = remember(isPullEnabled) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (!isPullEnabled) return Offset.Zero
+                if (vaultPullPx > 0f && available.y < 0f) {
+                    val consumed = updatePullDelta(available.y)
+                    return Offset(0f, consumed)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (!isPullEnabled) return Offset.Zero
+                val atTop = displayedItems.isEmpty() ||
+                    (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0)
+                if (source == NestedScrollSource.UserInput && available.y > 0f && atTop) {
+                    val used = updatePullDelta(available.y)
+                    return Offset(0f, used)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (vaultPullPx > 0f) settlePull()
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (vaultPullPx > 0f) settlePull()
+                return Velocity.Zero
+            }
+        }
+    }
+
+    val sheetTopRadius = if (vaultPullPx > 4f) 32.dp else 0.dp
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(if (vaultPullPx > 4f) VaultBackgroundDark else MaterialTheme.colorScheme.background)
+            .nestedScroll(vaultNestedScroll)
+            .pointerInput(isPullEnabled, displayedItems.isEmpty()) {
+                // Allows pulling down directly on the header, filter chips, empty screen,
+                // or no-permission view where LazyVerticalGrid isn't emitting nested scroll.
+                if (!isPullEnabled) return@pointerInput
+                detectVerticalDragGestures(
+                    onDragStart = { vaultTriggeredThisPull = false },
+                    onDragEnd = { settlePull() },
+                    onDragCancel = { settlePull() },
+                    onVerticalDrag = { _, dragAmount ->
+                        val atTop = displayedItems.isEmpty() ||
+                            (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0)
+                        if (atTop || vaultPullPx > 0f) {
+                            updatePullDelta(dragAmount)
+                        }
+                    }
+                )
+            }
+            .testTag("gallery_vault_pull_root")
+    ) {
+        // Dark Vault pull indicator revealed behind the rounded Photos sheet (10-Pull-to-open-vault).
+        if (vaultPullPx > 10f) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 12.dp)
+                    .testTag("vault_pull_indicator")
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(60.dp)) {
+                    CircularProgressIndicator(
+                        progress = { pullProgress },
+                        color = VaultDotStroke,
+                        trackColor = Color.White.copy(alpha = 0.16f),
+                        strokeWidth = 4.dp,
+                        strokeCap = StrokeCap.Round,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Text(
+                    text = stringResource(
+                        if (pullProgress >= 1f) R.string.vault_pull_release else R.string.vault_pull_keep_holding
+                    ),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer { translationY = vaultPullPx }
+                .clip(RoundedCornerShape(topStart = sheetTopRadius, topEnd = sheetTopRadius))
+                .background(MaterialTheme.colorScheme.background)
                 .windowInsetsPadding(WindowInsets.statusBars)
         ) {
             if (isSelectionMode) {
@@ -526,10 +712,13 @@ fun GalleryScreen(
             }
         }
 
-        // Floating dark selection action bar matching 13-After-holding-a-photo.
+        // Floating dark selection action bar + Share popover matching 13 & 23-Share-menu.
         if (isSelectionMode) {
             SelectionActionBar(
+                onShareAnotherPhone = onSelectionShareAnotherPhone,
+                onShareOtherApps = onSelectionShareOtherApps,
                 onAddToAlbum = onSelectionAddToAlbum,
+                onHide = onSelectionHide,
                 onFavourite = onSelectionFavourite,
                 onDelete = onSelectionDelete,
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -940,51 +1129,97 @@ private fun <T> CompactPillGroup(
 
 @Composable
 private fun SelectionActionBar(
+    onShareAnotherPhone: () -> Unit,
+    onShareOtherApps: () -> Unit,
     onAddToAlbum: () -> Unit,
+    onHide: () -> Unit,
     onFavourite: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isDark = LocalIsDarkTheme.current
-    Box(
-        contentAlignment = Alignment.Center,
+    var showShareMenu by remember { mutableStateOf(false) }
+
+    Column(
+        horizontalAlignment = Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 24.dp, vertical = 16.dp)
+            .padding(horizontal = 14.dp, vertical = 16.dp)
+            .widthIn(max = 460.dp)
+            .fillMaxWidth()
     ) {
+        if (showShareMenu) {
+            ShareMenuCard(
+                onAnotherPhone = {
+                    showShareMenu = false
+                    onShareAnotherPhone()
+                },
+                onOtherApps = {
+                    showShareMenu = false
+                    onShareOtherApps()
+                }
+            )
+        }
+
         Surface(
             shape = RoundedCornerShape(50),
             color = if (isDark) FloatingPillDark else FloatingPillLight,
             shadowElevation = 12.dp,
             modifier = Modifier
-                .widthIn(max = 380.dp)
                 .fillMaxWidth()
                 .testTag("selection_action_bar")
         ) {
             Row(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
             ) {
+                SelectionPillButton(
+                    icon = Icons.Outlined.Share,
+                    label = stringResource(R.string.selection_action_share),
+                    testTag = "selection_share_button",
+                    onClick = { showShareMenu = !showShareMenu },
+                    modifier = Modifier.weight(1f)
+                )
                 SelectionPillButton(
                     icon = Icons.Outlined.Add,
                     label = stringResource(R.string.selection_action_album),
                     testTag = "selection_album_button",
-                    onClick = onAddToAlbum,
+                    onClick = {
+                        showShareMenu = false
+                        onAddToAlbum()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                SelectionPillButton(
+                    icon = Icons.Outlined.Lock,
+                    label = stringResource(R.string.vault_hide_action),
+                    testTag = "selection_hide_button",
+                    onClick = {
+                        showShareMenu = false
+                        onHide()
+                    },
                     modifier = Modifier.weight(1f)
                 )
                 SelectionPillButton(
                     icon = Icons.Outlined.FavoriteBorder,
                     label = stringResource(R.string.selection_action_favourite),
                     testTag = "selection_favourite_button",
-                    onClick = onFavourite,
+                    onClick = {
+                        showShareMenu = false
+                        onFavourite()
+                    },
                     modifier = Modifier.weight(1f)
                 )
                 SelectionPillButton(
                     icon = Icons.Outlined.DeleteOutline,
                     label = stringResource(R.string.selection_action_delete),
                     testTag = "selection_delete_button",
-                    onClick = onDelete,
+                    onClick = {
+                        showShareMenu = false
+                        onDelete()
+                    },
                     modifier = Modifier.weight(1f)
                 )
             }

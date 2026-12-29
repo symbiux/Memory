@@ -20,9 +20,11 @@ import java.io.File
         AlbumEntity::class,
         AlbumMediaEntity::class,
         MediaPlaceEntity::class,
-        TrashItemEntity::class
+        TrashItemEntity::class,
+        VaultAlbumEntity::class,
+        VaultItemEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 abstract class MemoryDatabase : RoomDatabase() {
@@ -31,6 +33,7 @@ abstract class MemoryDatabase : RoomDatabase() {
     abstract fun albumDao(): AlbumDao
     abstract fun mediaPlaceDao(): MediaPlaceDao
     abstract fun trashDao(): TrashDao
+    abstract fun vaultDao(): VaultDao
 
     companion object {
         const val DATABASE_NAME = "memory_encrypted.db"
@@ -114,6 +117,45 @@ abstract class MemoryDatabase : RoomDatabase() {
             }
         }
 
+        // Migration 3 -> 4: add encrypted Vault albums and items journal tables.
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `vault_albums` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `vault_items` (
+                        `id` TEXT NOT NULL,
+                        `vaultAlbumId` INTEGER,
+                        `originalMediaId` INTEGER NOT NULL,
+                        `originalUri` TEXT NOT NULL,
+                        `encryptedFilePath` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `mimeType` TEXT NOT NULL,
+                        `isVideo` INTEGER NOT NULL,
+                        `dateMillis` INTEGER NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `width` INTEGER NOT NULL,
+                        `height` INTEGER NOT NULL,
+                        `durationMillis` INTEGER NOT NULL,
+                        `relativePath` TEXT NOT NULL,
+                        `plainSha256` TEXT NOT NULL,
+                        `state` TEXT NOT NULL,
+                        `addedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var nativeLoaded = false
 
@@ -141,7 +183,7 @@ abstract class MemoryDatabase : RoomDatabase() {
                 DATABASE_NAME
             )
                 .openHelperFactory(factory)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
         }
     }
