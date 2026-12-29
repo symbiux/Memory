@@ -52,7 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
 import com.example.R
@@ -321,7 +321,7 @@ private fun FanPreviewCard(
             )
     ) {
         if (item != null) {
-            SubcomposeAsyncImage(
+            AsyncImage(
                 model = remember(item.uri, item.isVideo) {
                     ImageRequest.Builder(context)
                         .data(item.uri)

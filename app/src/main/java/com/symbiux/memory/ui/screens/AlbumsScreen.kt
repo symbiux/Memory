@@ -43,6 +43,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -109,7 +111,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
 import com.example.R
@@ -127,8 +129,13 @@ import com.symbiux.memory.data.media.formatDuration
 import com.symbiux.memory.ui.components.CircularBackHeader
 import com.symbiux.memory.ui.components.CompactMonthGrid
 import com.symbiux.memory.ui.components.DateScrollbar
+import com.symbiux.memory.ui.components.GridMarkerScrollbar
 import com.symbiux.memory.ui.components.CircularIconButton
 import com.symbiux.memory.ui.components.PinchZoomGridContainer
+import com.symbiux.memory.ui.components.SectionScrollMarker
+import com.symbiux.memory.ui.components.SectionScrollbar
+import com.symbiux.memory.ui.components.applyScrollThrottle
+import com.symbiux.memory.ui.components.rememberFastScrollActive
 import com.symbiux.memory.ui.theme.CustomizeSettings
 import com.symbiux.memory.ui.theme.FloatingPillDark
 import com.symbiux.memory.ui.theme.FloatingPillLight
@@ -186,6 +193,106 @@ fun AlbumsScreen(
 
     val isAlbumSelectionMode = selectedAlbumIds.isNotEmpty()
     val isDark = LocalIsDarkTheme.current
+    val albumsListState = rememberLazyListState()
+    val isFastScrolling = rememberFastScrollActive(albumsListState, itemJumpThreshold = 3)
+
+    val storiesHeading = stringResource(R.string.albums_stories_heading)
+    val sortedHeading = stringResource(R.string.albums_sorted_for_you)
+    val foldersHeading = stringResource(R.string.albums_device_folders)
+    val myAlbumsHeading = stringResource(R.string.albums_my_albums)
+    val toolsHeading = stringResource(R.string.albums_tools_heading)
+    val trashHeading = stringResource(R.string.albums_trash_card_title)
+
+    val autoRows = remember(autoAlbums) { autoAlbums.chunked(3) }
+    val folderRows = remember(deviceFolders) { deviceFolders.chunked(3) }
+    val customRows = remember(customAlbums) { customAlbums.chunked(2) }
+
+    val (sectionMarkers, totalListItems) = remember(
+        accessState,
+        stories.isNotEmpty(),
+        autoRows.size,
+        folderRows.size,
+        customRows.size,
+        storiesHeading,
+        sortedHeading,
+        foldersHeading,
+        myAlbumsHeading,
+        toolsHeading,
+        trashHeading
+    ) {
+        val markers = mutableListOf<SectionScrollMarker>()
+        var idx = 0
+        if (accessState == MediaAccessState.PARTIAL) {
+            idx += 1
+        }
+        if (stories.isNotEmpty()) {
+            markers.add(SectionScrollMarker(idx, storiesHeading))
+            idx += 2 // header + LazyRow
+        }
+        markers.add(SectionScrollMarker(idx, sortedHeading))
+        idx += 1 + autoRows.size
+        if (folderRows.isNotEmpty()) {
+            markers.add(SectionScrollMarker(idx, foldersHeading))
+            idx += 1 + folderRows.size
+        }
+        markers.add(SectionScrollMarker(idx, myAlbumsHeading))
+        idx += 1 + if (customRows.isEmpty()) 1 else customRows.size
+        markers.add(SectionScrollMarker(idx, toolsHeading))
+        idx += 2 // header + tools row
+        markers.add(SectionScrollMarker(idx, trashHeading))
+        idx += 1
+        markers to idx
+    }
+
+    val customAlbumBoundsMap = remember { mutableMapOf<Long, Rect>() }
+    val orderedAlbumIds = remember(customAlbums) { customAlbums.map { it.id } }
+    val latestOrderedAlbumIds by rememberUpdatedState(orderedAlbumIds)
+    val latestSelectedAlbumIds by rememberUpdatedState(selectedAlbumIds)
+    val latestOnSelectedAlbumIdsChange by rememberUpdatedState(onSelectedAlbumIdsChange)
+    val latestCustomRows by rememberUpdatedState(customRows)
+    var lastAlbumAnchorId by remember { mutableStateOf<Long?>(null) }
+    var dragActive by remember { mutableStateOf(false) }
+    var dragAutoScrollSpeed by remember { mutableFloatStateOf(0f) }
+    var dragAnchorId by remember { mutableStateOf<Long?>(null) }
+    var dragBaseSelection by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var dragLastRootX by remember { mutableFloatStateOf(0f) }
+    var dragLastRootY by remember { mutableFloatStateOf(0f) }
+    var listTopY by remember { mutableFloatStateOf(0f) }
+    var listBottomY by remember { mutableFloatStateOf(0f) }
+    var listWidthPx by remember { mutableFloatStateOf(1f) }
+
+    LaunchedEffect(isAlbumSelectionMode) {
+        if (!isAlbumSelectionMode) {
+            lastAlbumAnchorId = null
+            dragActive = false
+            dragAutoScrollSpeed = 0f
+            dragAnchorId = null
+        }
+    }
+
+    LaunchedEffect(dragActive, dragAutoScrollSpeed) {
+        while (dragActive && dragAutoScrollSpeed != 0f) {
+            albumsListState.scrollBy(dragAutoScrollSpeed)
+            val anchor = dragAnchorId
+            if (anchor != null) {
+                val hitId = customAlbumBoundsMap.entries.firstOrNull {
+                    it.value.contains(Offset(dragLastRootX, dragLastRootY))
+                }?.key
+                if (hitId != null) {
+                    val rangeSet = SelectionRangeHelper.computeRangeSelection(
+                        orderedIds = latestOrderedAlbumIds,
+                        baseSelection = dragBaseSelection,
+                        anchorId = anchor,
+                        currentId = hitId
+                    )
+                    if (rangeSet != latestSelectedAlbumIds) {
+                        latestOnSelectedAlbumIdsChange(rangeSet)
+                    }
+                }
+            }
+            delay(16L)
+        }
+    }
 
     BackHandler(enabled = isAlbumSelectionMode) {
         onSelectedAlbumIdsChange(emptySet())
@@ -295,17 +402,168 @@ fun AlbumsScreen(
             }
         }
 
+        val hasPartialBanner = accessState == MediaAccessState.PARTIAL
+        val hasStories = stories.isNotEmpty()
+
         LazyColumn(
+            state = albumsListState,
+            userScrollEnabled = !dragActive,
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
             modifier = Modifier
                 .widthIn(max = 600.dp)
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
+                .onGloballyPositioned { coords ->
+                    val b = coords.boundsInRoot()
+                    listTopY = b.top
+                    listBottomY = b.bottom
+                    listWidthPx = b.width.coerceAtLeast(1f)
+                }
+                .pointerInput(isAlbumSelectionMode) {
+                    if (isAlbumSelectionMode) {
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                val rootX = offset.x
+                                val rootY = listTopY + offset.y
+                                val hitId = customAlbumBoundsMap.entries.firstOrNull {
+                                    it.value.contains(Offset(rootX, rootY))
+                                }?.key
+                                if (hitId != null) {
+                                    dragActive = true
+                                    dragLastRootX = rootX
+                                    dragLastRootY = rootY
+                                    val anchor = lastAlbumAnchorId ?: hitId
+                                    dragAnchorId = anchor
+                                    dragBaseSelection = latestSelectedAlbumIds
+                                    lastAlbumAnchorId = anchor
+                                    val range = SelectionRangeHelper.computeRangeSelection(
+                                        orderedIds = latestOrderedAlbumIds,
+                                        baseSelection = dragBaseSelection,
+                                        anchorId = anchor,
+                                        currentId = hitId
+                                    )
+                                    latestOnSelectedAlbumIdsChange(range)
+                                }
+                            },
+                            onDragEnd = {
+                                dragActive = false
+                                dragAutoScrollSpeed = 0f
+                                dragAnchorId = null
+                            },
+                            onDragCancel = {
+                                dragActive = false
+                                dragAutoScrollSpeed = 0f
+                                dragAnchorId = null
+                            },
+                            onDrag = { change, _ ->
+                                if (!dragActive) return@detectDragGestures
+                                change.consume()
+                                val rootX = change.position.x
+                                val rootY = listTopY + change.position.y
+                                dragLastRootX = rootX
+                                dragLastRootY = rootY
+                                dragAutoScrollSpeed = when {
+                                    rootY < listTopY + 120f -> -20f
+                                    rootY > listBottomY - 140f -> 20f
+                                    else -> 0f
+                                }
+                                val hitId = customAlbumBoundsMap.entries.firstOrNull {
+                                    it.value.contains(Offset(rootX, rootY))
+                                }?.key
+                                if (hitId != null) {
+                                    val anchor = dragAnchorId ?: hitId.also {
+                                        dragAnchorId = it
+                                        lastAlbumAnchorId = it
+                                    }
+                                    val range = SelectionRangeHelper.computeRangeSelection(
+                                        orderedIds = latestOrderedAlbumIds,
+                                        baseSelection = dragBaseSelection,
+                                        anchorId = anchor,
+                                        currentId = hitId
+                                    )
+                                    if (range != latestSelectedAlbumIds) {
+                                        latestOnSelectedAlbumIdsChange(range)
+                                    }
+                                }
+                            }
+                        )
+                    } else {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { offset ->
+                                val rootX = offset.x
+                                val rootY = listTopY + offset.y
+                                val hitId = customAlbumBoundsMap.entries.firstOrNull {
+                                    it.value.contains(Offset(rootX, rootY))
+                                }?.key ?: albumsListState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                    val key = info.key as? String ?: return@firstOrNull false
+                                    key.startsWith("custom_row_") &&
+                                        offset.y >= info.offset && offset.y <= info.offset + info.size
+                                }?.let { info ->
+                                    val rowIdx = (info.key as String).removePrefix("custom_row_").toIntOrNull()
+                                    val rowAlbums = rowIdx?.let { latestCustomRows.getOrNull(it) }
+                                    if (rowAlbums != null && rowAlbums.isNotEmpty()) {
+                                        val colIdx = if (rowAlbums.size > 1 && offset.x >= listWidthPx / 2f) 1 else 0
+                                        rowAlbums.getOrNull(colIdx)?.id
+                                    } else null
+                                }
+                                if (hitId != null) {
+                                    dragActive = true
+                                    dragLastRootX = rootX
+                                    dragLastRootY = rootY
+                                    dragAnchorId = hitId
+                                    lastAlbumAnchorId = hitId
+                                    dragBaseSelection = latestSelectedAlbumIds
+                                    latestOnSelectedAlbumIdsChange(latestSelectedAlbumIds + hitId)
+                                }
+                            },
+                            onDragEnd = {
+                                dragActive = false
+                                dragAutoScrollSpeed = 0f
+                                dragAnchorId = null
+                            },
+                            onDragCancel = {
+                                dragActive = false
+                                dragAutoScrollSpeed = 0f
+                                dragAnchorId = null
+                            },
+                            onDrag = { change, _ ->
+                                if (!dragActive) return@detectDragGesturesAfterLongPress
+                                change.consume()
+                                val rootX = change.position.x
+                                val rootY = listTopY + change.position.y
+                                dragLastRootX = rootX
+                                dragLastRootY = rootY
+                                dragAutoScrollSpeed = when {
+                                    rootY < listTopY + 120f -> -20f
+                                    rootY > listBottomY - 140f -> 20f
+                                    else -> 0f
+                                }
+                                val hitId = customAlbumBoundsMap.entries.firstOrNull {
+                                    it.value.contains(Offset(rootX, rootY))
+                                }?.key
+                                if (hitId != null) {
+                                    val anchor = dragAnchorId ?: hitId.also {
+                                        dragAnchorId = it
+                                        lastAlbumAnchorId = it
+                                    }
+                                    val range = SelectionRangeHelper.computeRangeSelection(
+                                        orderedIds = latestOrderedAlbumIds,
+                                        baseSelection = dragBaseSelection,
+                                        anchorId = anchor,
+                                        currentId = hitId
+                                    )
+                                    if (range != latestSelectedAlbumIds) {
+                                        latestOnSelectedAlbumIdsChange(range)
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
                 .testTag("albums_list")
         ) {
-            if (accessState == MediaAccessState.PARTIAL) {
-                item {
+            if (hasPartialBanner) {
+                item(key = "partial_access_banner", contentType = "banner") {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -352,262 +610,282 @@ fun AlbumsScreen(
                     }
                 }
             }
+
             // Suggested offline event Stories carousel
-            if (stories.isNotEmpty()) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (hasStories) {
+                item(key = "stories_header", contentType = "section_header") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = if (hasPartialBanner) 24.dp else 0.dp, bottom = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = storiesHeading,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+                item(key = "stories_row", contentType = "stories_row") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("albums_stories_row")
+                    ) {
+                        items(stories, key = { it.id }, contentType = { "story_card" }) { story ->
+                            EventStoryCard(
+                                story = story,
+                                throttleColdLoads = isFastScrolling,
+                                onClick = { onOpenAlbum(OpenAlbum.Story(story.id, story.title)) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // "Sorted for you" 3-column grid (flattened per row for smooth lazy recycling)
+            item(key = "auto_header", contentType = "section_header") {
+                Text(
+                    text = sortedHeading,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(
+                        top = if (hasPartialBanner || hasStories) 24.dp else 0.dp,
+                        bottom = 14.dp
+                    )
+                )
+            }
+            itemsIndexed(
+                items = autoRows,
+                key = { rowIdx, _ -> "auto_row_$rowIdx" },
+                contentType = { _, _ -> "auto_row" }
+            ) { rowIdx, rowItems ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = if (rowIdx > 0) 16.dp else 0.dp)
+                ) {
+                    rowItems.forEach { summary ->
+                        val title = autoAlbumTitle(summary.type)
+                        val subtitle = if (!customize.showItemCounts) {
+                            ""
+                        } else if (summary.type == AutoAlbumType.PLACES) {
+                            stringResource(R.string.albums_cities_count, summary.cityCount)
+                        } else {
+                            "%,d".format(summary.items.size)
+                        }
+                        AutoAlbumTile(
+                            type = summary.type,
+                            title = title,
+                            subtitle = subtitle,
+                            coverItem = summary.items.firstOrNull(),
+                            throttleColdLoads = isFastScrolling,
+                            onClick = { onOpenAlbum(OpenAlbum.Auto(summary.type, title)) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    repeat(3 - rowItems.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+
+            // "Device folders" flattened per row for smooth lazy recycling
+            if (folderRows.isNotEmpty()) {
+                item(key = "folders_header", contentType = "section_header") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 24.dp, bottom = 14.dp)
+                            .testTag("albums_device_folders_grid")
+                    ) {
+                        Text(
+                            text = foldersHeading,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "%,d".format(deviceFolders.size),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                itemsIndexed(
+                    items = folderRows,
+                    key = { rowIdx, _ -> "folder_row_$rowIdx" },
+                    contentType = { _, _ -> "folder_row" }
+                ) { rowIdx, rowItems ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = if (rowIdx > 0) 16.dp else 0.dp)
+                    ) {
+                        rowItems.forEach { folder ->
+                            DeviceFolderTile(
+                                folder = folder,
+                                showItemCounts = customize.showItemCounts,
+                                throttleColdLoads = isFastScrolling,
+                                onClick = { onOpenAlbum(OpenAlbum.Folder(folder.folderKey, folder.displayName)) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(3 - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // "My albums" 2-column larger rounded landscape cards (flattened per row)
+            item(key = "custom_header", contentType = "section_header") {
+                Text(
+                    text = myAlbumsHeading,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(top = 24.dp, bottom = 14.dp)
+                )
+            }
+            if (customRows.isEmpty()) {
+                item(key = "custom_empty", contentType = "empty") {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(24.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
+                                imageVector = Icons.Outlined.PhotoLibrary,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(32.dp)
                             )
                             Text(
-                                text = stringResource(R.string.albums_stories_heading),
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("albums_stories_row")
-                        ) {
-                            items(stories, key = { it.id }) { story ->
-                                EventStoryCard(
-                                    story = story,
-                                    onClick = { onOpenAlbum(OpenAlbum.Story(story.id, story.title)) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // "Sorted for you" 3-column grid
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text(
-                        text = stringResource(R.string.albums_sorted_for_you),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    val rows = autoAlbums.chunked(3)
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        rows.forEach { rowItems ->
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                rowItems.forEach { summary ->
-                                    val title = autoAlbumTitle(summary.type)
-                                    val subtitle = if (!customize.showItemCounts) {
-                                        ""
-                                    } else if (summary.type == AutoAlbumType.PLACES) {
-                                        stringResource(R.string.albums_cities_count, summary.cityCount)
-                                    } else {
-                                        "%,d".format(summary.items.size)
-                                    }
-                                    AutoAlbumTile(
-                                        type = summary.type,
-                                        title = title,
-                                        subtitle = subtitle,
-                                        coverItem = summary.items.firstOrNull(),
-                                        onClick = { onOpenAlbum(OpenAlbum.Auto(summary.type, title)) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                repeat(3 - rowItems.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // "Device folders" showing every folder on internal storage & SD card with exact counts
-            if (deviceFolders.isNotEmpty()) {
-                item {
-                    val context = LocalContext.current
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = stringResource(R.string.albums_device_folders),
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onBackground
+                                text = stringResource(R.string.empty_albums_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
-                                text = "%,d".format(deviceFolders.size),
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                text = stringResource(R.string.empty_albums_body),
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        val folderRows = deviceFolders.chunked(3)
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.testTag("albums_device_folders_grid")
-                        ) {
-                            folderRows.forEach { rowItems ->
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    rowItems.forEach { folder ->
-                                        DeviceFolderTile(
-                                            folder = folder,
-                                            showItemCounts = customize.showItemCounts,
-                                            onClick = { onOpenAlbum(OpenAlbum.Folder(folder.folderKey, folder.displayName)) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    repeat(3 - rowItems.size) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
-            }
-
-            // "My albums" 2-column larger rounded landscape cards
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text(
-                        text = stringResource(R.string.albums_my_albums),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (customAlbums.isEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 1.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(24.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.PhotoLibrary,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.empty_albums_title),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
-                                Text(
-                                    text = stringResource(R.string.empty_albums_body),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+            } else {
+                itemsIndexed(
+                    items = customRows,
+                    key = { rowIdx, _ -> "custom_row_$rowIdx" },
+                    contentType = { _, _ -> "custom_row" }
+                ) { rowIdx, rowAlbums ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = if (rowIdx > 0) 18.dp else 0.dp)
+                    ) {
+                        rowAlbums.forEachIndexed { colIdx, album ->
+                            val globalIdx = rowIdx * 2 + colIdx
+                            val items = albumItemsMap[album.id].orEmpty()
+                            val isSelected = album.id in selectedAlbumIds
+                            CustomAlbumCard(
+                                album = album,
+                                count = items.size,
+                                coverItem = items.firstOrNull(),
+                                canMoveUp = globalIdx > 0,
+                                canMoveDown = globalIdx < customAlbums.lastIndex,
+                                isSelectionMode = isAlbumSelectionMode,
+                                isSelected = isSelected,
+                                showItemCounts = customize.showItemCounts,
+                                throttleColdLoads = isFastScrolling,
+                                trackBounds = isAlbumSelectionMode || dragActive,
+                                onBoundsChanged = { bounds -> customAlbumBoundsMap[album.id] = bounds },
+                                onOpen = {
+                                    if (isAlbumSelectionMode) {
+                                        lastAlbumAnchorId = album.id
+                                        val next = if (isSelected) selectedAlbumIds - album.id else selectedAlbumIds + album.id
+                                        onSelectedAlbumIdsChange(next)
+                                    } else {
+                                        onOpenAlbum(OpenAlbum.Custom(album.id, album.name))
+                                    }
+                                },
+                                onLongClick = {
+                                    lastAlbumAnchorId = album.id
+                                    onSelectedAlbumIdsChange(selectedAlbumIds + album.id)
+                                },
+                                onRename = { renamingAlbum = album },
+                                onMoveUp = { onMoveAlbum(album.id, true) },
+                                onMoveDown = { onMoveAlbum(album.id, false) },
+                                onDelete = { deletingAlbum = album },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                    } else {
-                        val rows = customAlbums.chunked(2)
-                        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                            rows.forEachIndexed { rowIdx, rowAlbums ->
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    rowAlbums.forEachIndexed { colIdx, album ->
-                                        val globalIdx = rowIdx * 2 + colIdx
-                                        val items = albumItemsMap[album.id].orEmpty()
-                                        val isSelected = album.id in selectedAlbumIds
-                                        CustomAlbumCard(
-                                            album = album,
-                                            count = items.size,
-                                            coverItem = items.firstOrNull(),
-                                            canMoveUp = globalIdx > 0,
-                                            canMoveDown = globalIdx < customAlbums.lastIndex,
-                                            isSelectionMode = isAlbumSelectionMode,
-                                            isSelected = isSelected,
-                                            showItemCounts = customize.showItemCounts,
-                                            onOpen = {
-                                                if (isAlbumSelectionMode) {
-                                                    val next = if (isSelected) selectedAlbumIds - album.id else selectedAlbumIds + album.id
-                                                    onSelectedAlbumIdsChange(next)
-                                                } else {
-                                                    onOpenAlbum(OpenAlbum.Custom(album.id, album.name))
-                                                }
-                                            },
-                                            onLongClick = {
-                                                onSelectedAlbumIdsChange(selectedAlbumIds + album.id)
-                                            },
-                                            onRename = { renamingAlbum = album },
-                                            onMoveUp = { onMoveAlbum(album.id, true) },
-                                            onMoveDown = { onMoveAlbum(album.id, false) },
-                                            onDelete = { deletingAlbum = album },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    if (rowAlbums.size == 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
+                        if (rowAlbums.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
             }
 
             // Phase 5 Tools row: Clean up & New photos shortcuts
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = stringResource(R.string.albums_tools_heading),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground
+            item(key = "tools_header", contentType = "section_header") {
+                Text(
+                    text = toolsHeading,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(top = 24.dp, bottom = 12.dp)
+                )
+            }
+            item(key = "tools_row", contentType = "tools_row") {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AlbumToolCard(
+                        icon = Icons.Outlined.CleaningServices,
+                        title = stringResource(R.string.cleanup_title),
+                        subtitle = if (cleanupIssueCount > 0) {
+                            stringResource(R.string.cleanup_card_issues, cleanupIssueCount)
+                        } else {
+                            stringResource(R.string.cleanup_card_ready)
+                        },
+                        testTag = "albums_cleanup_card",
+                        onClick = onOpenCleanUp,
+                        modifier = Modifier.weight(1f)
                     )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        AlbumToolCard(
-                            icon = Icons.Outlined.CleaningServices,
-                            title = stringResource(R.string.cleanup_title),
-                            subtitle = if (cleanupIssueCount > 0) {
-                                stringResource(R.string.cleanup_card_issues, cleanupIssueCount)
-                            } else {
-                                stringResource(R.string.cleanup_card_ready)
-                            },
-                            testTag = "albums_cleanup_card",
-                            onClick = onOpenCleanUp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AlbumToolCard(
-                            icon = Icons.Outlined.AutoAwesome,
-                            title = stringResource(R.string.new_photos_title),
-                            subtitle = if (newEventCount > 0) {
-                                stringResource(R.string.new_photos_card_count, newEventCount)
-                            } else {
-                                stringResource(R.string.new_photos_card_ready)
-                            },
-                            testTag = "albums_new_photos_card",
-                            onClick = onOpenNewPhotos,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    AlbumToolCard(
+                        icon = Icons.Outlined.AutoAwesome,
+                        title = stringResource(R.string.new_photos_title),
+                        subtitle = if (newEventCount > 0) {
+                            stringResource(R.string.new_photos_card_count, newEventCount)
+                        } else {
+                            stringResource(R.string.new_photos_card_ready)
+                        },
+                        testTag = "albums_new_photos_card",
+                        onClick = onOpenNewPhotos,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
             // Bottom Trash shortcut card (60-day recovery)
-            item {
+            item(key = "trash_card", contentType = "trash_card") {
                 Surface(
                     onClick = onOpenTrash,
                     shape = RoundedCornerShape(26.dp),
@@ -615,6 +893,7 @@ fun AlbumsScreen(
                     shadowElevation = 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(top = 24.dp)
                         .testTag("albums_trash_card")
                 ) {
                     Row(
@@ -638,7 +917,7 @@ fun AlbumsScreen(
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.albums_trash_card_title),
+                                text = trashHeading,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -662,6 +941,19 @@ fun AlbumsScreen(
             }
         }
     }
+
+        // Fast scrollable section jump bar on the right edge of Albums tab.
+        SectionScrollbar(
+            listState = albumsListState,
+            totalItems = totalListItems,
+            markers = sectionMarkers,
+            topPaddingDp = 88,
+            bottomPaddingDp = 104,
+            trackTestTag = "albums_section_scrollbar_track",
+            bubbleTestTag = "albums_section_scrollbar_bubble",
+            thumbTestTag = "albums_section_scrollbar_thumb",
+            modifier = Modifier.align(Alignment.CenterEnd)
+        )
 
         if (isAlbumSelectionMode) {
             Surface(
@@ -836,6 +1128,7 @@ private fun AlbumToolCard(
 @Composable
 private fun EventStoryCard(
     story: EventStory,
+    throttleColdLoads: Boolean = false,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -850,14 +1143,15 @@ private fun EventStoryCard(
             .testTag("story_card_${story.id}")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            val request = remember(story.coverItem.uri, story.coverItem.isVideo) {
+            val request = remember(story.coverItem.uri, story.coverItem.isVideo, throttleColdLoads) {
                 ImageRequest.Builder(context)
                     .data(story.coverItem.uri)
                     .size(480)
+                    .applyScrollThrottle(throttleColdLoads)
                     .apply { if (story.coverItem.isVideo) videoFrameMillis(500) }
                     .build()
             }
-            SubcomposeAsyncImage(
+            AsyncImage(
                 model = request,
                 contentDescription = story.title,
                 contentScale = ContentScale.Crop,
@@ -916,10 +1210,12 @@ private fun AutoAlbumTile(
     title: String,
     subtitle: String,
     coverItem: MediaItem?,
+    throttleColdLoads: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var loadFailed by remember(coverItem?.uri) { mutableStateOf(false) }
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
@@ -936,26 +1232,21 @@ private fun AutoAlbumTile(
         ) {
             if (type == AutoAlbumType.PLACES) {
                 PlacesMapArt()
-            } else if (coverItem != null) {
-                val request = remember(coverItem.uri, coverItem.isVideo) {
+            } else if (coverItem != null && !loadFailed) {
+                val request = remember(coverItem.uri, coverItem.isVideo, throttleColdLoads) {
                     ImageRequest.Builder(context)
                         .data(coverItem.uri)
                         .size(320)
+                        .applyScrollThrottle(throttleColdLoads)
                         .apply { if (coverItem.isVideo) videoFrameMillis(500) }
                         .build()
                 }
-                SubcomposeAsyncImage(
+                AsyncImage(
                     model = request,
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    error = {
-                        Icon(
-                            imageVector = Icons.Outlined.PhotoLibrary,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    onError = { loadFailed = true },
+                    modifier = Modifier.fillMaxSize()
                 )
             } else {
                 Icon(
@@ -1017,6 +1308,9 @@ private fun CustomAlbumCard(
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     showItemCounts: Boolean = true,
+    throttleColdLoads: Boolean = false,
+    trackBounds: Boolean = false,
+    onBoundsChanged: (Rect) -> Unit = {},
     onOpen: () -> Unit,
     onLongClick: () -> Unit = {},
     onRename: () -> Unit,
@@ -1031,6 +1325,9 @@ private fun CustomAlbumCard(
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
+            .onGloballyPositioned { coords ->
+                if (trackBounds) onBoundsChanged(coords.boundsInRoot())
+            }
             .combinedClickable(
                 onClick = onOpen,
                 onLongClick = onLongClick
@@ -1056,14 +1353,15 @@ private fun CustomAlbumCard(
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             if (coverItem != null) {
-                val request = remember(coverItem.uri, coverItem.isVideo) {
+                val request = remember(coverItem.uri, coverItem.isVideo, throttleColdLoads) {
                     ImageRequest.Builder(context)
                         .data(coverItem.uri)
                         .size(420)
+                        .applyScrollThrottle(throttleColdLoads)
                         .apply { if (coverItem.isVideo) videoFrameMillis(500) }
                         .build()
                 }
-                SubcomposeAsyncImage(
+                AsyncImage(
                     model = request,
                     contentDescription = album.name,
                     contentScale = ContentScale.Crop,
@@ -1225,6 +1523,7 @@ fun AlbumNameDialog(
 private fun DeviceFolderTile(
     folder: FolderSummary,
     showItemCounts: Boolean = true,
+    throttleColdLoads: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1244,11 +1543,12 @@ private fun DeviceFolderTile(
         ) {
             val cover = folder.coverItem
             if (cover != null) {
-                SubcomposeAsyncImage(
-                    model = remember(cover.uri, cover.isVideo) {
+                AsyncImage(
+                    model = remember(cover.uri, cover.isVideo, throttleColdLoads) {
                         ImageRequest.Builder(context)
                             .data(cover.uri)
                             .size(320)
+                            .applyScrollThrottle(throttleColdLoads)
                             .apply { if (cover.isVideo) videoFrameMillis(500) }
                             .build()
                     },
@@ -1361,6 +1661,10 @@ fun AlbumDetailScreen(
     }
     val albumGridState = rememberLazyGridState()
     val monthGridState = rememberLazyGridState()
+    val placesGridState = rememberLazyGridState()
+    val isAlbumFastScrolling = rememberFastScrollActive(albumGridState, itemJumpThreshold = 5)
+    val isPlacesFastScrolling = rememberFastScrollActive(placesGridState, itemJumpThreshold = 4)
+    val latestAlbumRows by rememberUpdatedState(albumRows)
     var pendingAnchorMediaId by remember { mutableStateOf<Long?>(null) }
 
     val tileBoundsMap = remember { mutableMapOf<Long, Rect>() }
@@ -1564,51 +1868,87 @@ fun AlbumDetailScreen(
                     testTag = "places_empty_state"
                 )
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                val cityMarkers = remember(cities) {
+                    val out = mutableListOf<SectionScrollMarker>()
+                    var lastInitial = ""
+                    cities.forEachIndexed { idx, (city, _) ->
+                        val initial = city.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+                        if (initial != lastInitial) {
+                            lastInitial = initial
+                            out.add(SectionScrollMarker(idx, initial))
+                        }
+                    }
+                    out
+                }
+                Box(
                     modifier = Modifier
                         .widthIn(max = 600.dp)
                         .fillMaxSize()
                         .windowInsetsPadding(WindowInsets.navigationBars)
                 ) {
-                    itemsIndexed(cities, key = { _, pair -> pair.first }) { _, (city, cityItems) ->
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .clickable { onOpenCity(city) }
-                                .testTag("place_city_$city")
-                        ) {
-                            Box(
+                    LazyVerticalGrid(
+                        state = placesGridState,
+                        columns = GridCells.Fixed(2),
+                        contentPadding = PaddingValues(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        itemsIndexed(
+                            items = cities,
+                            key = { _, pair -> pair.first },
+                            contentType = { _, _ -> "city_card" }
+                        ) { _, (city, cityItems) ->
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(1.25f)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable { onOpenCity(city) }
+                                    .testTag("place_city_$city")
                             ) {
-                                val cover = cityItems.firstOrNull()
-                                if (cover != null) {
-                                    SubcomposeAsyncImage(
-                                        model = ImageRequest.Builder(context).data(cover.uri).size(360).build(),
-                                        contentDescription = city,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1.25f)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                ) {
+                                    val cover = cityItems.firstOrNull()
+                                    if (cover != null) {
+                                        AsyncImage(
+                                            model = remember(cover.uri, cover.isVideo, isPlacesFastScrolling) {
+                                                ImageRequest.Builder(context)
+                                                    .data(cover.uri)
+                                                    .size(360)
+                                                    .applyScrollThrottle(isPlacesFastScrolling)
+                                                    .apply { if (cover.isVideo) videoFrameMillis(500) }
+                                                    .build()
+                                            },
+                                            contentDescription = city,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                 }
+                                Text(
+                                    text = city,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    text = "%,d".format(cityItems.size),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            Text(
-                                text = city,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Text(
-                                text = "%,d".format(cityItems.size),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
+                    GridMarkerScrollbar(
+                        gridState = placesGridState,
+                        totalItems = cities.size,
+                        markers = cityMarkers,
+                        topPaddingDp = 8,
+                        bottomPaddingDp = 24,
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
                 }
             }
         } else if (items.isEmpty()) {
@@ -1760,12 +2100,18 @@ fun AlbumDetailScreen(
                                                 dragLastRootX = rootX
                                                 dragLastRootY = rootY
                                                 dragBaseSelection = latestSelectedIds
-                                                tileBoundsMap.entries.firstOrNull {
+                                                val hitId = tileBoundsMap.entries.firstOrNull {
                                                     it.value.contains(Offset(rootX, rootY))
-                                                }?.key?.let { hitId ->
-                                                    dragAnchorId = hitId
-                                                    lastSelectionAnchorId = hitId
-                                                    latestOnSelectionChange(latestSelectedIds + hitId)
+                                                }?.key ?: albumGridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                                    offset.x >= info.offset.x && offset.x <= info.offset.x + info.size.width &&
+                                                        offset.y >= info.offset.y && offset.y <= info.offset.y + info.size.height
+                                                }?.let { info ->
+                                                    (latestAlbumRows.getOrNull(info.index) as? GalleryRow.Item)?.media?.id
+                                                }
+                                                hitId?.let { id ->
+                                                    dragAnchorId = id
+                                                    lastSelectionAnchorId = id
+                                                    latestOnSelectionChange(latestSelectedIds + id)
                                                 }
                                             },
                                             onDragEnd = {
@@ -1816,6 +2162,12 @@ fun AlbumDetailScreen(
                             items(
                                 items = albumRows,
                                 key = { it.stableKey },
+                                contentType = { row ->
+                                    when (row) {
+                                        is GalleryRow.Header -> "header"
+                                        is GalleryRow.Item -> "media_tile"
+                                    }
+                                },
                                 span = { row ->
                                     when (row) {
                                         is GalleryRow.Header -> GridItemSpan(maxLineSpan)
@@ -1876,7 +2228,9 @@ fun AlbumDetailScreen(
                                                 )
                                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                                 .onGloballyPositioned { coords ->
-                                                    tileBoundsMap[item.id] = coords.boundsInRoot()
+                                                    if (isSelectionMode || dragActive) {
+                                                        tileBoundsMap[item.id] = coords.boundsInRoot()
+                                                    }
                                                 }
                                                 .combinedClickable(
                                                     onClick = {
@@ -1897,30 +2251,34 @@ fun AlbumDetailScreen(
                                                 )
                                                 .testTag("album_tile_${item.id}")
                                         ) {
-                                            SubcomposeAsyncImage(
-                                                model = remember(item.uri, item.isVideo, rev, compactMode) {
-                                                    ImageRequest.Builder(context)
-                                                        .data(item.uri)
-                                                        .size(if (compactMode) 180 else 360)
-                                                        .apply {
-                                                            if (item.isVideo) videoFrameMillis(500)
-                                                            if (rev > 0) {
-                                                                val key = "${item.uri}_r$rev"
-                                                                memoryCacheKey(key)
-                                                                diskCacheKey(key)
-                                                            }
-                                                        }
-                                                        .build()
-                                                },
-                                                contentDescription = item.displayName,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
-                                                error = {
-                                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                                        Icon(Icons.Outlined.BrokenImage, contentDescription = null)
-                                                    }
+                                            var loadFailed by remember(item.uri, rev) { mutableStateOf(false) }
+                                            if (loadFailed) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                                    Icon(Icons.Outlined.BrokenImage, contentDescription = null)
                                                 }
-                                            )
+                                            } else {
+                                                AsyncImage(
+                                                    model = remember(item.uri, item.isVideo, rev, compactMode, isAlbumFastScrolling) {
+                                                        ImageRequest.Builder(context)
+                                                            .data(item.uri)
+                                                            .size(if (compactMode) 180 else 360)
+                                                            .applyScrollThrottle(isAlbumFastScrolling)
+                                                            .apply {
+                                                                if (item.isVideo) videoFrameMillis(500)
+                                                                if (rev > 0) {
+                                                                    val key = "${item.uri}_r$rev"
+                                                                    memoryCacheKey(key)
+                                                                    diskCacheKey(key)
+                                                                }
+                                                            }
+                                                            .build()
+                                                    },
+                                                    contentDescription = item.displayName,
+                                                    contentScale = ContentScale.Crop,
+                                                    onError = { loadFailed = true },
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
                                             if (isSelectionMode) {
                                                 Box(
                                                     contentAlignment = Alignment.Center,

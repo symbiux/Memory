@@ -53,7 +53,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
 import com.example.R
@@ -186,6 +186,7 @@ fun CompactMonthGrid(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isFastScrolling = rememberFastScrollActive(gridState, itemJumpThreshold = 4)
 
     LazyVerticalGrid(
         state = gridState,
@@ -200,6 +201,12 @@ fun CompactMonthGrid(
         items(
             items = rows,
             key = { it.stableKey },
+            contentType = { row ->
+                when (row) {
+                    is MonthGridRow.YearHeader -> "year_header"
+                    is MonthGridRow.MonthTile -> "month_tile"
+                }
+            },
             span = { row ->
                 when (row) {
                     is MonthGridRow.YearHeader -> GridItemSpan(maxLineSpan)
@@ -230,12 +237,13 @@ fun CompactMonthGrid(
 
                 is MonthGridRow.MonthTile -> {
                     val cover = row.coverItem
-                    val imageRequest = remember(cover?.uri, cover?.isVideo) {
+                    val imageRequest = remember(cover?.uri, cover?.isVideo, isFastScrolling) {
                         cover?.let {
                             ImageRequest.Builder(context)
                                 .data(it.uri)
-                                .size(360)
+                                .size(320)
                                 .apply { if (it.isVideo) videoFrameMillis(500) }
+                                .applyScrollThrottle(isFastScrolling)
                                 .build()
                         }
                     }
@@ -249,7 +257,7 @@ fun CompactMonthGrid(
                             .testTag("month_tile_${row.year}_${row.month}")
                     ) {
                         if (imageRequest != null) {
-                            SubcomposeAsyncImage(
+                            AsyncImage(
                                 model = imageRequest,
                                 contentDescription = row.label,
                                 contentScale = ContentScale.Crop,

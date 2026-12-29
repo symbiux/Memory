@@ -109,7 +109,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
 import com.example.R
@@ -129,6 +129,8 @@ import com.symbiux.memory.ui.components.DateScrollbar
 import com.symbiux.memory.ui.components.PinchZoomGridContainer
 import com.symbiux.memory.ui.components.SelectionRangeHelper
 import com.symbiux.memory.ui.components.ShareMenuCard
+import com.symbiux.memory.ui.components.applyScrollThrottle
+import com.symbiux.memory.ui.components.rememberFastScrollActive
 import com.symbiux.memory.ui.theme.CustomizeSettings
 import com.symbiux.memory.ui.theme.FloatingPillDark
 import com.symbiux.memory.ui.theme.FloatingPillLight
@@ -240,8 +242,10 @@ fun GalleryScreen(
 
     val gridState = rememberLazyGridState()
     val monthGridState = rememberLazyGridState()
+    val isFastScrolling = rememberFastScrollActive(gridState, itemJumpThreshold = 5)
     val coroutineScope = rememberCoroutineScope()
     val tileBoundsMap = remember { mutableMapOf<Long, Rect>() }
+    val latestRows by rememberUpdatedState(rows)
     val orderedItemIds = remember(canonicalDisplayed) { canonicalDisplayed.map { it.id } }
     val latestOrderedIds by rememberUpdatedState(orderedItemIds)
     val latestSelectedIds by rememberUpdatedState(selectedIds)
@@ -953,12 +957,18 @@ fun GalleryScreen(
                                                         dragLastRootX = rootX
                                                         dragLastRootY = rootY
                                                         dragBaseSelection = latestSelectedIds
-                                                        tileBoundsMap.entries.firstOrNull {
+                                                        val hitId = tileBoundsMap.entries.firstOrNull {
                                                             it.value.contains(Offset(rootX, rootY))
-                                                        }?.key?.let { hitId ->
-                                                            dragAnchorId = hitId
-                                                            lastSelectionAnchorId = hitId
-                                                            latestOnSelectionChange(latestSelectedIds + hitId)
+                                                        }?.key ?: gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                                                            offset.x >= info.offset.x && offset.x <= info.offset.x + info.size.width &&
+                                                                offset.y >= info.offset.y && offset.y <= info.offset.y + info.size.height
+                                                        }?.let { info ->
+                                                            (latestRows.getOrNull(info.index) as? GalleryRow.Item)?.media?.id
+                                                        }
+                                                        hitId?.let { id ->
+                                                            dragAnchorId = id
+                                                            lastSelectionAnchorId = id
+                                                            latestOnSelectionChange(latestSelectedIds + id)
                                                         }
                                                     },
                                                     onDragEnd = {
@@ -1009,6 +1019,12 @@ fun GalleryScreen(
                                     items(
                                         items = rows,
                                         key = { it.stableKey },
+                                        contentType = { row ->
+                                            when (row) {
+                                                is GalleryRow.Header -> "header"
+                                                is GalleryRow.Item -> "media_tile"
+                                            }
+                                        },
                                         span = { row ->
                                             when (row) {
                                                 is GalleryRow.Header -> GridItemSpan(maxLineSpan)
@@ -1047,6 +1063,8 @@ fun GalleryScreen(
                                                 showFavouriteBadge = customize.showFavouriteBadge,
                                                 showFilenames = customize.showFilenames && cols <= 4,
                                                 aspectRatio = customize.tileAspect.ratio,
+                                                throttleColdLoads = isFastScrolling,
+                                                trackBounds = isSelectionMode || dragActive,
                                                 onBoundsChanged = { bounds -> tileBoundsMap[row.media.id] = bounds },
                                                 onClick = { bounds ->
                                                     if (isSelectionMode) {
@@ -1277,17 +1295,21 @@ private fun MediaTile(
     showFavouriteBadge: Boolean = true,
     showFilenames: Boolean = false,
     aspectRatio: Float = 1f,
+    throttleColdLoads: Boolean = false,
+    trackBounds: Boolean = false,
     onBoundsChanged: (Rect) -> Unit,
     onClick: (Rect?) -> Unit,
     onLongClick: () -> Unit
 ) {
     val context = LocalContext.current
     var tileBounds by remember { mutableStateOf<Rect?>(null) }
+    var loadFailed by remember(item.uri, revision) { mutableStateOf(false) }
 
-    val imageRequest = remember(item.uri, item.isVideo, revision, compactMode) {
+    val imageRequest = remember(item.uri, item.isVideo, revision, compactMode, throttleColdLoads) {
         ImageRequest.Builder(context)
             .data(item.uri)
             .size(if (compactMode) 180 else 360)
+            .applyScrollThrottle(throttleColdLoads)
             .apply {
                 if (item.isVideo) videoFrameMillis(500)
                 if (revision > 0) {
@@ -1318,7 +1340,7 @@ private fun MediaTile(
             .onGloballyPositioned { coords ->
                 val b = coords.boundsInRoot()
                 tileBounds = b
-                onBoundsChanged(b)
+                if (trackBounds) onBoundsChanged(b)
             }
             .combinedClickable(
                 onClick = { onClick(tileBounds) },
@@ -1326,27 +1348,29 @@ private fun MediaTile(
             )
             .testTag("media_tile_${item.id}")
     ) {
-        SubcomposeAsyncImage(
-            model = imageRequest,
-            contentDescription = item.displayName,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-            error = {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.BrokenImage,
-                        contentDescription = stringResource(R.string.media_damaged_title),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(if (compactMode) 18.dp else 28.dp)
-                    )
-                }
+        if (loadFailed) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.BrokenImage,
+                    contentDescription = stringResource(R.string.media_damaged_title),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(if (compactMode) 18.dp else 28.dp)
+                )
             }
-        )
+        } else {
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = item.displayName,
+                contentScale = ContentScale.Crop,
+                onError = { loadFailed = true },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         if (isSelectionMode) {
             Box(

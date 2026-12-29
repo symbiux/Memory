@@ -54,7 +54,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
 import com.example.R
@@ -275,17 +275,20 @@ private fun ExpandedEventCard(
                             .clip(RoundedCornerShape(16.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                     ) {
-                        SubcomposeAsyncImage(
-                            model = request,
-                            contentDescription = item.displayName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                            error = {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                    Icon(Icons.Outlined.BrokenImage, contentDescription = null)
-                                }
+                        var loadFailed by remember(item.id) { mutableStateOf(false) }
+                        if (loadFailed) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                Icon(Icons.Outlined.BrokenImage, contentDescription = null)
                             }
-                        )
+                        } else {
+                            AsyncImage(
+                                model = request,
+                                contentDescription = item.displayName,
+                                contentScale = ContentScale.Crop,
+                                onError = { loadFailed = true },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
                 repeat((4 - previewItems.size).coerceAtLeast(0)) {
@@ -426,12 +429,14 @@ private fun CollapsedEventCard(
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 if (cover != null) {
-                    SubcomposeAsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(cover.uri)
-                            .size(200)
-                            .apply { if (cover.isVideo) videoFrameMillis(500) }
-                            .build(),
+                    AsyncImage(
+                        model = remember(cover.uri, cover.isVideo) {
+                            ImageRequest.Builder(context)
+                                .data(cover.uri)
+                                .size(200)
+                                .apply { if (cover.isVideo) videoFrameMillis(500) }
+                                .build()
+                        },
                         contentDescription = suggestion.suggestedTitle,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

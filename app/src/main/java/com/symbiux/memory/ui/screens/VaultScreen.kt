@@ -62,7 +62,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.symbiux.memory.data.db.VaultAlbumEntity
@@ -507,8 +507,10 @@ private fun VaultAlbumCard(
                 .background(VaultCardDark)
         ) {
             if (coverFile != null) {
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(context).data(coverFile).size(420).build(),
+                AsyncImage(
+                    model = remember(coverFile) {
+                        ImageRequest.Builder(context).data(coverFile).size(360).build()
+                    },
                     contentDescription = name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -559,8 +561,10 @@ private fun VaultMediaTile(
             .testTag("vault_item_${entry.id}")
     ) {
         if (previewFile != null) {
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(context).data(previewFile).size(320).build(),
+            AsyncImage(
+                model = remember(previewFile) {
+                    ImageRequest.Builder(context).data(previewFile).size(280).build()
+                },
                 contentDescription = entry.displayName,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

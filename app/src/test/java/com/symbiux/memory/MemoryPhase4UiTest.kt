@@ -2,11 +2,12 @@ package com.symbiux.memory
 
 import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import com.symbiux.memory.data.EncryptionSettings
@@ -92,7 +93,7 @@ class MemoryPhase4UiTest {
         composeRule.onNodeWithTag("story_card_place_goa").assertIsDisplayed().performClick()
         assertEquals("place_goa", openedStoryId)
 
-        composeRule.onNodeWithTag("albums_list").performScrollToIndex(3)
+        composeRule.onNodeWithTag("albums_list").performScrollToNode(hasTestTag("albums_trash_card"))
         composeRule.onNodeWithTag("albums_trash_card").assertIsDisplayed().performClick()
         assertTrue(trashClicked)
     }

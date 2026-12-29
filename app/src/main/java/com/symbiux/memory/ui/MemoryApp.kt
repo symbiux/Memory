@@ -795,7 +795,7 @@ private fun MemoryMainContent(
                     HorizontalPager(
                         state = pagerState,
                         userScrollEnabled = !isSelectionActive,
-                        beyondViewportPageCount = 1,
+                        beyondViewportPageCount = 0,
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("home_tab_pager")
