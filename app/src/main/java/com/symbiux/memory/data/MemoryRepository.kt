@@ -148,6 +148,14 @@ class MemoryRepository(
         )
     }
 
+    // Phase 5: Clean up & New photos preferences (stored in encrypted app_preferences, default safe OFF).
+    val autoCleanExactCopies: Flow<Boolean> = dao.observePreference(KEY_AUTO_CLEAN_EXACT)
+        .map { it == "true" }
+    val dismissedEventFingerprints: Flow<Set<String>> = dao.observePreference(KEY_DISMISSED_EVENTS)
+        .map { raw ->
+            raw?.split("\n")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
+        }
+
     suspend fun getThemeMode(): ThemeMode = ThemeMode.fromKey(dao.getPreference(KEY_THEME_MODE))
     suspend fun getAccentOption(): AccentOption = AccentOption.fromKey(dao.getPreference(KEY_ACCENT))
 
@@ -355,6 +363,25 @@ class MemoryRepository(
         )
     }
 
+    suspend fun setAutoCleanExactCopies(enabled: Boolean) {
+        dao.putPreference(AppPreferenceEntity(KEY_AUTO_CLEAN_EXACT, enabled.toString(), System.currentTimeMillis()))
+    }
+
+    suspend fun dismissEventSuggestion(fingerprint: String) {
+        val cleaned = fingerprint.trim()
+        if (cleaned.isEmpty()) return
+        val existing = dao.getPreference(KEY_DISMISSED_EVENTS)
+            ?.split("\n")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toMutableSet()
+            ?: mutableSetOf()
+        existing.add(cleaned)
+        // Keep the newest 120 dismissed keys so app_preferences stays tiny.
+        val trimmed = existing.toList().takeLast(120).joinToString("\n")
+        dao.putPreference(AppPreferenceEntity(KEY_DISMISSED_EVENTS, trimmed, System.currentTimeMillis()))
+    }
+
     companion object {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_ACCENT = "accent_option"
@@ -371,6 +398,8 @@ class MemoryRepository(
         const val KEY_ENCRYPT_WHATSAPP = "encrypt_folder_whatsapp"
         const val KEY_ENCRYPT_DOWNLOADS = "encrypt_folder_downloads"
         const val KEY_REMOVE_ORIGINALS_AFTER_BACKUP = "encrypt_remove_originals_after_backup"
+        const val KEY_AUTO_CLEAN_EXACT = "cleanup_auto_clean_exact_copies"
+        const val KEY_DISMISSED_EVENTS = "new_photos_dismissed_events"
         const val CURRENT_GUIDE_VERSION = 2
     }
 }

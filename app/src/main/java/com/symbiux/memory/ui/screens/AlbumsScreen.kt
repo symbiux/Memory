@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LocationOn
@@ -108,8 +109,12 @@ fun AlbumsScreen(
     albumItemsMap: Map<Long, List<MediaItem>>,
     stories: List<EventStory> = emptyList(),
     trashCount: Int = 0,
+    cleanupIssueCount: Int = 0,
+    newEventCount: Int = 0,
     onOpenSettings: () -> Unit,
     onOpenTrash: () -> Unit = {},
+    onOpenCleanUp: () -> Unit = {},
+    onOpenNewPhotos: () -> Unit = {},
     onOpenAlbum: (OpenAlbum) -> Unit,
     onCreateAlbum: (String) -> Unit,
     onRenameAlbum: (Long, String) -> Unit,
@@ -333,6 +338,46 @@ fun AlbumsScreen(
                 }
             }
 
+            // Phase 5 Tools row: Clean up & New photos shortcuts
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = stringResource(R.string.albums_tools_heading),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        AlbumToolCard(
+                            icon = Icons.Outlined.CleaningServices,
+                            title = stringResource(R.string.cleanup_title),
+                            subtitle = if (cleanupIssueCount > 0) {
+                                stringResource(R.string.cleanup_card_issues, cleanupIssueCount)
+                            } else {
+                                stringResource(R.string.cleanup_card_ready)
+                            },
+                            testTag = "albums_cleanup_card",
+                            onClick = onOpenCleanUp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AlbumToolCard(
+                            icon = Icons.Outlined.AutoAwesome,
+                            title = stringResource(R.string.new_photos_title),
+                            subtitle = if (newEventCount > 0) {
+                                stringResource(R.string.new_photos_card_count, newEventCount)
+                            } else {
+                                stringResource(R.string.new_photos_card_ready)
+                            },
+                            testTag = "albums_new_photos_card",
+                            onClick = onOpenNewPhotos,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
             // Bottom Trash shortcut card (60-day recovery)
             item {
                 Surface(
@@ -438,6 +483,64 @@ fun AlbumsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun AlbumToolCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.dp,
+        modifier = modifier.testTag(testTag)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 

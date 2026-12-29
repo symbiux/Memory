@@ -64,6 +64,7 @@ import com.symbiux.memory.ui.screens.AboutScreen
 import com.symbiux.memory.ui.screens.AlbumDetailScreen
 import com.symbiux.memory.ui.screens.AlbumPickerSheet
 import com.symbiux.memory.ui.screens.AlbumsScreen
+import com.symbiux.memory.ui.screens.CleanUpScreen
 import com.symbiux.memory.ui.screens.CustomizeScreen
 import com.symbiux.memory.ui.screens.DatabaseErrorScreen
 import com.symbiux.memory.ui.screens.EncryptionSettingsScreen
@@ -71,7 +72,9 @@ import com.symbiux.memory.ui.screens.FirstTimeGuideScreen
 import com.symbiux.memory.ui.screens.GalleryScreen
 import com.symbiux.memory.ui.screens.LicencesScreen
 import com.symbiux.memory.ui.screens.MediaViewerScreen
+import com.symbiux.memory.ui.screens.NewPhotosScreen
 import com.symbiux.memory.ui.screens.OpenAlbum
+import com.symbiux.memory.ui.screens.PhotoEditorScreen
 import com.symbiux.memory.ui.screens.QrScannerScreen
 import com.symbiux.memory.ui.screens.ReceiveScreen
 import com.symbiux.memory.ui.screens.SettingsAndAboutScreen
@@ -81,14 +84,17 @@ import com.symbiux.memory.ui.screens.TransferProgressScreen
 import com.symbiux.memory.ui.screens.TrashScreen
 import com.symbiux.memory.ui.screens.VaultScreen
 import com.symbiux.memory.ui.screens.VaultUnlockScreen
+import com.symbiux.memory.ui.screens.VideoEditorScreen
 import com.symbiux.memory.ui.theme.CustomizeSettings
 import com.symbiux.memory.ui.theme.MemoryTheme
 import kotlinx.coroutines.launch
 
-// Screen states for Phase 4.
+// Screen states for Phase 5.
 enum class AppRoute {
     HOME,
     ALBUM_DETAIL,
+    CLEAN_UP,
+    NEW_PHOTOS,
     RECEIVE,
     QR_SCAN,
     TRANSFER,
@@ -189,6 +195,12 @@ private fun MemoryMainContent(
     val vaultLockedItems by viewModel.vaultLockedItems.collectAsStateWithLifecycle()
     val vaultEncryptProgress by viewModel.vaultEncryptProgress.collectAsStateWithLifecycle()
     val encryptionSettings by viewModel.encryptionSettings.collectAsStateWithLifecycle()
+    val cleanupResult by viewModel.cleanupResult.collectAsStateWithLifecycle()
+    val isScanningCleanup by viewModel.isScanningCleanup.collectAsStateWithLifecycle()
+    val cleanupScanDone by viewModel.cleanupScanDone.collectAsStateWithLifecycle()
+    val cleanupScanTotal by viewModel.cleanupScanTotal.collectAsStateWithLifecycle()
+    val autoCleanExactCopies by viewModel.autoCleanExactCopies.collectAsStateWithLifecycle()
+    val eventSuggestions by viewModel.eventSuggestions.collectAsStateWithLifecycle()
     val activeFilter by viewModel.activeFilter.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
@@ -220,6 +232,7 @@ private fun MemoryMainContent(
     var viewerItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var viewerStartIndex by remember { mutableIntStateOf(0) }
     var viewerSourceBounds by remember { mutableStateOf<Rect?>(null) }
+    var editingItem by remember { mutableStateOf<MediaItem?>(null) }
 
     val messageState = rememberMemoryMessageState()
     val undoLabel = stringResource(R.string.action_undo)
@@ -448,8 +461,15 @@ private fun MemoryMainContent(
                             albumItemsMap = albumItemsMap,
                             stories = stories,
                             trashCount = activeTrashItems.size,
+                            cleanupIssueCount = cleanupResult.totalIssueCount,
+                            newEventCount = eventSuggestions.size,
                             onOpenSettings = { currentRoute = AppRoute.SETTINGS },
                             onOpenTrash = { currentRoute = AppRoute.TRASH },
+                            onOpenCleanUp = {
+                                currentRoute = AppRoute.CLEAN_UP
+                                viewModel.runCleanupScan()
+                            },
+                            onOpenNewPhotos = { currentRoute = AppRoute.NEW_PHOTOS },
                             onOpenAlbum = { target ->
                                 openAlbum = target
                                 currentRoute = AppRoute.ALBUM_DETAIL
@@ -568,6 +588,39 @@ private fun MemoryMainContent(
                     )
                 }
             }
+
+            AppRoute.CLEAN_UP -> CleanUpScreen(
+                scanResult = cleanupResult,
+                isScanning = isScanningCleanup,
+                scanDone = cleanupScanDone,
+                scanTotal = cleanupScanTotal,
+                autoCleanExactCopies = autoCleanExactCopies,
+                onToggleAutoClean = { enabled ->
+                    viewModel.setAutoCleanExactCopies(enabled)
+                    messageState.show(
+                        context.getString(
+                            if (enabled) R.string.cleanup_auto_clean_on_msg else R.string.cleanup_auto_clean_off_msg
+                        )
+                    )
+                },
+                onRescan = viewModel::runCleanupScan,
+                onMoveToTrash = { targets -> startSafeTrashFlow(targets) },
+                onBack = { currentRoute = AppRoute.HOME }
+            )
+
+            AppRoute.NEW_PHOTOS -> NewPhotosScreen(
+                suggestions = eventSuggestions,
+                onCreateAlbum = { name, items ->
+                    viewModel.createAlbumFromSuggestion(name, items) { count ->
+                        messageState.show(context.getString(R.string.new_photos_created_msg, name, count))
+                    }
+                },
+                onDismissSuggestion = { suggestion ->
+                    viewModel.dismissEventSuggestion(suggestion.fingerprint)
+                    messageState.show(context.getString(R.string.new_photos_dismissed_msg))
+                },
+                onBack = { currentRoute = AppRoute.HOME }
+            )
 
             AppRoute.RECEIVE -> ReceiveScreen(
                 session = activeReceiveSession,
@@ -691,6 +744,11 @@ private fun MemoryMainContent(
                 checkEntryCount = checkEntryCount,
                 onSaveTestNote = viewModel::saveTestNote,
                 onOpenCustomize = { currentRoute = AppRoute.CUSTOMIZE },
+                onOpenCleanUp = {
+                    currentRoute = AppRoute.CLEAN_UP
+                    viewModel.runCleanupScan()
+                },
+                onOpenNewPhotos = { currentRoute = AppRoute.NEW_PHOTOS },
                 onOpenTrash = { currentRoute = AppRoute.TRASH },
                 onOpenEncryption = { currentRoute = AppRoute.ENCRYPTION },
                 onOpenShareApp = { currentRoute = AppRoute.SHARE_APP },
@@ -771,6 +829,7 @@ private fun MemoryMainContent(
                 placeNames = placeNames,
                 onSetFavourite = viewModel::setFavourite,
                 onDeleteItem = { item -> startSafeTrashFlow(listOf(item)) },
+                onEditItem = { item -> editingItem = item },
                 onShareAnotherPhone = { item ->
                     viewerOpen = false
                     viewModel.setShareQueue(listOf(item))
@@ -790,6 +849,41 @@ private fun MemoryMainContent(
                 },
                 onDismiss = { viewerOpen = false }
             )
+        }
+
+        // Photo or video editor overlays the viewer and always saves a new verified copy.
+        val activeEditItem = editingItem
+        if (activeEditItem != null) {
+            if (activeEditItem.isVideo) {
+                VideoEditorScreen(
+                    item = activeEditItem,
+                    onSavedCopy = { displayName, note ->
+                        editingItem = null
+                        viewerOpen = false
+                        viewModel.refreshMediaAccess()
+                        val msg = if (!note.isNullOrBlank()) {
+                            "${context.getString(R.string.editor_saved_copy_msg, displayName)}. $note"
+                        } else {
+                            context.getString(R.string.editor_saved_copy_msg, displayName)
+                        }
+                        messageState.show(msg)
+                    },
+                    onShowMessage = { msg -> messageState.show(msg) },
+                    onClose = { editingItem = null }
+                )
+            } else {
+                PhotoEditorScreen(
+                    item = activeEditItem,
+                    onSavedCopy = { displayName ->
+                        editingItem = null
+                        viewerOpen = false
+                        viewModel.refreshMediaAccess()
+                        messageState.show(context.getString(R.string.editor_saved_copy_msg, displayName))
+                    },
+                    onShowMessage = { msg -> messageState.show(msg) },
+                    onClose = { editingItem = null }
+                )
+            }
         }
 
         if (showAlbumPicker) {

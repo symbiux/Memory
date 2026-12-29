@@ -15,6 +15,10 @@ import com.symbiux.memory.data.albums.AlbumClassifier
 import com.symbiux.memory.data.albums.AutoAlbumSummary
 import com.symbiux.memory.data.albums.EventStoriesGenerator
 import com.symbiux.memory.data.albums.EventStory
+import com.symbiux.memory.data.cleanup.CleanupScanResult
+import com.symbiux.memory.data.cleanup.CleanupScanner
+import com.symbiux.memory.data.cleanup.EventSuggestion
+import com.symbiux.memory.data.cleanup.NewPhotosOrganizer
 import com.symbiux.memory.data.db.AlbumEntity
 import com.symbiux.memory.data.db.AlbumMediaEntity
 import com.symbiux.memory.data.db.MediaPlaceEntity
@@ -146,6 +150,25 @@ class MemoryViewModel(
         .flatMapLatest { repo -> repo?.encryptionSettings ?: flowOf(EncryptionSettings()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, EncryptionSettings())
 
+    // Phase 5: Clean up & New photos flows.
+    val autoCleanExactCopies: StateFlow<Boolean> = activeRepository
+        .flatMapLatest { repo -> repo?.autoCleanExactCopies ?: flowOf(false) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val dismissedEventFingerprints: StateFlow<Set<String>> = activeRepository
+        .flatMapLatest { repo -> repo?.dismissedEventFingerprints ?: flowOf(emptySet()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    private var cleanupJob: Job? = null
+    private val _cleanupResult = MutableStateFlow(CleanupScanResult())
+    val cleanupResult: StateFlow<CleanupScanResult> = _cleanupResult.asStateFlow()
+    private val _isScanningCleanup = MutableStateFlow(false)
+    val isScanningCleanup: StateFlow<Boolean> = _isScanningCleanup.asStateFlow()
+    private val _cleanupScanDone = MutableStateFlow(0)
+    val cleanupScanDone: StateFlow<Int> = _cleanupScanDone.asStateFlow()
+    private val _cleanupScanTotal = MutableStateFlow(0)
+    val cleanupScanTotal: StateFlow<Int> = _cleanupScanTotal.asStateFlow()
+
     // Unlocked master key lives strictly in memory and is zeroed out on lock / background.
     private var vaultMasterKey: ByteArray? = null
     private val _vaultConfigured = MutableStateFlow(false)
@@ -257,6 +280,22 @@ class MemoryViewModel(
         placeNames
     ) { items, places ->
         EventStoriesGenerator.generateStories(items, places)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Offline unorganized event suggestions for the "New photos" screen (22-Organize-new-photos).
+    val eventSuggestions: StateFlow<List<EventSuggestion>> = combine(
+        _allLoadedItems,
+        placeNames,
+        albumLinks,
+        dismissedEventFingerprints
+    ) { items, places, links, dismissed ->
+        val organizedIds = links.mapTo(HashSet()) { it.mediaId }
+        NewPhotosOrganizer.buildSuggestions(
+            items = items,
+            placeNames = places,
+            alreadyOrganizedIds = organizedIds,
+            dismissedFingerprints = dismissed
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
@@ -716,9 +755,49 @@ class MemoryViewModel(
         viewModelScope.launch { activeRepository.value?.setRemoveOriginalsAfterBackup(afterBackup) }
     }
 
+    // --- Phase 5: Clean up & New photos ---
+
+    fun runCleanupScan() {
+        val snapshot = _allLoadedItems.value
+        cleanupJob?.cancel()
+        cleanupJob = viewModelScope.launch {
+            _isScanningCleanup.value = true
+            _cleanupScanDone.value = 0
+            _cleanupScanTotal.value = snapshot.size
+            val result = CleanupScanner.scanMedia(
+                context = getApplication(),
+                items = snapshot,
+                onProgress = { done, total ->
+                    _cleanupScanDone.value = done
+                    _cleanupScanTotal.value = total
+                }
+            )
+            _cleanupResult.value = result
+            _isScanningCleanup.value = false
+        }
+    }
+
+    fun setAutoCleanExactCopies(enabled: Boolean) {
+        viewModelScope.launch { activeRepository.value?.setAutoCleanExactCopies(enabled) }
+    }
+
+    fun dismissEventSuggestion(fingerprint: String) {
+        viewModelScope.launch { activeRepository.value?.dismissEventSuggestion(fingerprint) }
+    }
+
+    fun createAlbumFromSuggestion(name: String, items: List<MediaItem>, onCreated: (Int) -> Unit = {}) {
+        val repo = activeRepository.value ?: return
+        viewModelScope.launch {
+            val newId = repo.createAlbum(name) ?: return@launch
+            repo.addItemsToAlbum(newId, items)
+            withContext(Dispatchers.Main) { onCreated(items.size) }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         stopMediaObserver()
+        cleanupJob?.cancel()
         shareManager.stopAll()
         lockVault()
     }

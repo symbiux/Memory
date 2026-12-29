@@ -24,7 +24,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
@@ -67,6 +69,8 @@ fun SettingsAndAboutScreen(
     checkEntryCount: Int,
     onSaveTestNote: (String) -> Unit,
     onOpenCustomize: () -> Unit,
+    onOpenCleanUp: () -> Unit = {},
+    onOpenNewPhotos: () -> Unit = {},
     onOpenTrash: () -> Unit,
     onOpenEncryption: () -> Unit = {},
     onOpenShareApp: () -> Unit = {},
@@ -152,21 +156,39 @@ fun SettingsAndAboutScreen(
                 }
             }
 
-            // Gallery section: Trash (60-day recovery)
+            // Gallery section: Clean up, New photos, Trash (60-day recovery)
             item {
                 SettingsGroupHeader(stringResource(R.string.settings_section_gallery))
                 SettingsGroupCard {
-                    SettingsRow(
-                        icon = Icons.Outlined.DeleteOutline,
-                        title = stringResource(R.string.settings_trash_title),
-                        subtitle = if (trashCount == 0) {
-                            stringResource(R.string.settings_trash_subtitle_empty)
-                        } else {
-                            stringResource(R.string.settings_trash_subtitle_count, trashCount)
-                        },
-                        testTag = "settings_trash_row",
-                        onClick = onOpenTrash
-                    )
+                    Column {
+                        SettingsRow(
+                            icon = Icons.Outlined.CleaningServices,
+                            title = stringResource(R.string.cleanup_title),
+                            subtitle = stringResource(R.string.cleanup_row_subtitle),
+                            testTag = "settings_cleanup_row",
+                            onClick = onOpenCleanUp
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                        SettingsRow(
+                            icon = Icons.Outlined.AutoAwesome,
+                            title = stringResource(R.string.new_photos_title),
+                            subtitle = stringResource(R.string.new_photos_row_subtitle),
+                            testTag = "settings_new_photos_row",
+                            onClick = onOpenNewPhotos
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                        SettingsRow(
+                            icon = Icons.Outlined.DeleteOutline,
+                            title = stringResource(R.string.settings_trash_title),
+                            subtitle = if (trashCount == 0) {
+                                stringResource(R.string.settings_trash_subtitle_empty)
+                            } else {
+                                stringResource(R.string.settings_trash_subtitle_count, trashCount)
+                            },
+                            testTag = "settings_trash_row",
+                            onClick = onOpenTrash
+                        )
+                    }
                 }
             }
 

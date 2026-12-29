@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
@@ -107,6 +108,7 @@ fun MediaViewerScreen(
     placeNames: Map<Long, String> = emptyMap(),
     onSetFavourite: (MediaItem, Boolean) -> Unit,
     onDeleteItem: (MediaItem) -> Unit,
+    onEditItem: (MediaItem) -> Unit = {},
     onShareAnotherPhone: (MediaItem) -> Unit = {},
     onShareOtherApps: (MediaItem) -> Unit = {},
     onShowMessage: (text: String, actionLabel: String?, onAction: (() -> Unit)?) -> Unit,
@@ -376,19 +378,19 @@ fun MediaViewerScreen(
                     )
                 }
 
-                // Floating dark pill action bar: Share, Favourite, Info, Delete.
+                // Floating dark pill action bar: Share, Edit, Favourite, Info, Delete.
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = FloatingPillDark,
                     modifier = Modifier
-                        .padding(horizontal = 18.dp)
-                        .widthIn(max = 400.dp)
+                        .padding(horizontal = 14.dp)
+                        .widthIn(max = 440.dp)
                         .fillMaxWidth()
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
                     ) {
                         ViewerPillAction(
                             icon = Icons.Outlined.Share,
@@ -396,6 +398,17 @@ fun MediaViewerScreen(
                             tint = Color.White,
                             testTag = "viewer_share_button",
                             onClick = { showShareMenu = !showShareMenu },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ViewerPillAction(
+                            icon = Icons.Outlined.Edit,
+                            label = stringResource(R.string.viewer_action_edit),
+                            tint = Color.White,
+                            testTag = "viewer_edit_button",
+                            onClick = {
+                                showShareMenu = false
+                                onEditItem(currentItem)
+                            },
                             modifier = Modifier.weight(1f)
                         )
                         ViewerPillAction(
@@ -515,16 +528,17 @@ private fun ViewerPillAction(
             .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 8.dp)
+            .padding(vertical = 6.dp, horizontal = 4.dp)
             .testTag(testTag)
     ) {
         Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
             color = Color.White,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
