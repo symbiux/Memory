@@ -1,36 +1,95 @@
-# This is a basic workflow to help you get started with Actions
+name: "Build & Release APK"
 
-name: Build & Release APK YAML
-
-# Controls when the workflow will run
 on:
-  # Triggers the workflow on push or pull request events but only for the "main" branch
   push:
-    branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
-
-  # Allows you to run this workflow manually from the Actions tab
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Optional release tag (e.g. v1.0.0) when publishing manually'
+        required: false
+        default: ''
 
-# A workflow run is made up of one or more jobs that can run sequentially or in parallel
+permissions:
+  contents: write
+
 jobs:
-  # This workflow contains a single job called "build"
-  build:
-    # The type of runner that the job will run on
+  build-and-release:
     runs-on: ubuntu-latest
 
-    # Steps represent a sequence of tasks that will be executed as part of the job
     steps:
-      # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      # Runs a single command using the runners shell
-      - name: Run a one-line script
-        run: echo Hello, world!
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
 
-      # Runs a set of commands using the runners shell
-      - name: Run a multi-line script
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Restore debug keystore
         run: |
-          echo Add other actions to build,
-          echo test, and deploy your project.
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          else
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run unit tests and offline check
+        run: ./gradlew :app:testDebugUnitTest :app:verifyDebugNoInternet --no-parallel --console=plain
+
+      - name: Build APK (release if signing secrets are set, otherwise debug)
+        id: build_apk
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [ -n "${INPUT_TAG}" ]; then
+            TAG="${INPUT_TAG}"
+          fi
+          if [ -z "$TAG" ] || [ "$TAG" = "main" ]; then
+            TAG="v1.0.0"
+          fi
+          mkdir -p dist
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            export KEYSTORE_PATH="${PWD}/my-upload-key.jks"
+            ./gradlew :app:assembleRelease :app:verifyReleaseNoInternet --no-parallel --console=plain
+            cp app/build/outputs/apk/release/app-release.apk "dist/Memory-${TAG}-release.apk"
+            echo "apk_path=dist/Memory-${TAG}-release.apk" >> "$GITHUB_OUTPUT"
+            echo "apk_type=release" >> "$GITHUB_OUTPUT"
+            rm -f my-upload-key.jks
+          else
+            ./gradlew :app:assembleDebug :app:verifyDebugNoInternet --no-parallel --console=plain
+            cp app/build/outputs/apk/debug/app-debug.apk "dist/Memory-${TAG}-debug.apk"
+            echo "apk_path=dist/Memory-${TAG}-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "apk_type=debug" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: memory-apk-${{ steps.build_apk.outputs.apk_type }}
+          path: ${{ steps.build_apk.outputs.apk_path }}
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.build_apk.outputs.apk_path }}
+          generate_release_notes: true
