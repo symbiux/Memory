@@ -7,6 +7,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -57,9 +61,14 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
+import java.util.Locale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -123,11 +132,25 @@ fun PhotoEditorScreen(
     var eraserOpen by remember { mutableStateOf(false) }
     var eraserMode by remember { mutableStateOf(EraserMode.BRUSH) }
     var eraserSizeFraction by remember { mutableFloatStateOf(0.055f) }
-    var eraserZoom by remember { mutableFloatStateOf(1f) }
+    var viewZoom by remember { mutableFloatStateOf(1f) }
+    var viewPan by remember { mutableStateOf(Offset.Zero) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var isErasing by remember { mutableStateOf(false) }
     val pendingStrokes = remember { mutableStateListOf<EraserStroke>() }
     var currentStrokePoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
     val erasedBitmapUndo = remember { ArrayDeque<Bitmap>() }
+
+    fun clampPan(raw: Offset, zoom: Float): Offset {
+        if (zoom <= 1.02f || canvasSize.width == 0 || canvasSize.height == 0) return Offset.Zero
+        val maxX = (canvasSize.width * (zoom - 1f)) / 2f
+        val maxY = (canvasSize.height * (zoom - 1f)) / 2f
+        return Offset(raw.x.coerceIn(-maxX, maxX), raw.y.coerceIn(-maxY, maxY))
+    }
+
+    fun resetViewZoom() {
+        viewZoom = 1f
+        viewPan = Offset.Zero
+    }
 
     LaunchedEffect(item.uri) {
         if (previewBitmapForTest == null) {
@@ -223,7 +246,7 @@ fun PhotoEditorScreen(
             onSaveCopy = ::saveCopy
         )
 
-        // Central photo preview canvas.
+        // Central photo preview canvas with pinch-to-zoom, double-tap, and clamped pan.
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -231,6 +254,27 @@ fun PhotoEditorScreen(
                 .fillMaxWidth()
                 .background(EditorBg)
                 .clip(RoundedCornerShape(0.dp))
+                .onSizeChanged { canvasSize = it }
+                .pointerInput(Unit) {
+                    // Use Initial pass so two-finger pinch/pan cleanly intercepts before brush/text drag handlers.
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        do {
+                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                            val pressedCount = event.changes.count { it.pressed }
+                            if (pressedCount >= 2) {
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val nextZoom = (viewZoom * zoomChange).coerceIn(1f, 5f)
+                                viewZoom = nextZoom
+                                viewPan = clampPan(viewPan + panChange, nextZoom)
+                                event.changes.forEach { change ->
+                                    if (change.positionChanged()) change.consume()
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
         ) {
             val displayBitmap = if (comparingOriginal) originalBitmap else workingBitmap
             if (isLoading) {
@@ -241,12 +285,13 @@ fun PhotoEditorScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            val z = if (eraserOpen) eraserZoom else 1f
-                            scaleX = z
-                            scaleY = z
+                            scaleX = viewZoom
+                            scaleY = viewZoom
+                            translationX = viewPan.x
+                            translationY = viewPan.y
                             rotationZ = if (eraserOpen) 0f else editState.rotationDegrees.toFloat()
                         }
-                        .pointerInput(eraserOpen, eraserMode, eraserSizeFraction, workingBitmap) {
+                        .pointerInput(eraserOpen, eraserMode, eraserSizeFraction, workingBitmap, activeTab, viewZoom > 1.05f) {
                             if (eraserOpen) {
                                 if (eraserMode == EraserMode.BRUSH) {
                                     detectDragGestures(
@@ -290,12 +335,27 @@ fun PhotoEditorScreen(
                                 }
                             } else {
                                 detectTapGestures(
+                                    onDoubleTap = {
+                                        if (viewZoom > 1.05f) {
+                                            resetViewZoom()
+                                        } else {
+                                            viewZoom = 2.5f
+                                        }
+                                    },
                                     onLongPress = { comparingOriginal = true },
                                     onPress = {
                                         tryAwaitRelease()
                                         comparingOriginal = false
                                     }
                                 )
+                            }
+                        }
+                        .pointerInput(eraserOpen, activeTab, viewZoom > 1.05f) {
+                            if (!eraserOpen && activeTab != PhotoEditorTab.TEXT && viewZoom > 1.05f) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    viewPan = clampPan(viewPan + dragAmount * viewZoom, viewZoom)
+                                }
                             }
                         }
                 ) {
@@ -334,6 +394,28 @@ fun PhotoEditorScreen(
                                 )
                             }
                         )
+                    }
+                }
+
+                if (viewZoom > 1.05f) {
+                    val zoomLabel = String.format(Locale.US, "%.1f×", viewZoom)
+                    Surface(
+                        onClick = ::resetViewZoom,
+                        shape = RoundedCornerShape(50),
+                        color = Color.Black.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("photo_editor_reset_zoom")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                            Text(
+                                text = stringResource(R.string.editor_reset_zoom, zoomLabel),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                        }
                     }
                 }
             } else {
@@ -403,9 +485,12 @@ fun PhotoEditorScreen(
                     Surface(shape = RoundedCornerShape(50), color = EditorSurface) {
                         Row(modifier = Modifier.padding(3.dp)) {
                             listOf(1f to "1x", 2f to "2x", 4f to "4x").forEach { (zoomVal, label) ->
-                                val active = eraserZoom == zoomVal
+                                val active = kotlin.math.abs(viewZoom - zoomVal) < 0.2f
                                 Surface(
-                                    onClick = { eraserZoom = zoomVal },
+                                    onClick = {
+                                        viewZoom = zoomVal
+                                        viewPan = clampPan(viewPan, zoomVal)
+                                    },
                                     shape = RoundedCornerShape(50),
                                     color = if (active) Color.White else Color.Transparent,
                                     modifier = Modifier.heightIn(min = 48.dp)

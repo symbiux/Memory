@@ -17,21 +17,27 @@ import com.symbiux.memory.data.db.VaultDao
 import com.symbiux.memory.data.db.VaultItemEntity
 import com.symbiux.memory.data.media.MediaItem
 import com.symbiux.memory.data.settings.AppIconOption
+import com.symbiux.memory.data.share.ShareReceiveFolder
 import com.symbiux.memory.ui.theme.AccentOption
 import com.symbiux.memory.ui.theme.CustomizeSettings
+import com.symbiux.memory.ui.theme.GridDensity
+import com.symbiux.memory.ui.theme.MediaSortOrder
 import com.symbiux.memory.ui.theme.ThemeMode
+import com.symbiux.memory.ui.theme.TileAspect
 import com.symbiux.memory.ui.theme.TileCornerStyle
+import com.symbiux.memory.ui.theme.TileSpacing
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 
-// Automatic encryption preferences matching 11-Automatic-encryption.
+// Encryption preferences: only items explicitly moved into the Vault are encrypted.
+// Regular gallery folders (Camera, WhatsApp, Downloads, etc.) are never encrypted.
 data class EncryptionSettings(
-    val autoEncryptNewItems: Boolean = true,
-    val encryptCamera: Boolean = true,
-    val encryptWhatsApp: Boolean = true,
-    val encryptDownloads: Boolean = true,
-    val removeOriginalsAfterBackup: Boolean = true
+    val autoEncryptNewItems: Boolean = false,
+    val encryptCamera: Boolean = false,
+    val encryptWhatsApp: Boolean = false,
+    val encryptDownloads: Boolean = false,
+    val removeOriginalsAfterBackup: Boolean = false
 )
 
 // Keeps all reads and writes behind a clean repository so screens never touch Room directly.
@@ -46,13 +52,36 @@ class MemoryRepository(
     val themeMode: Flow<ThemeMode> = dao.observePreference(KEY_THEME_MODE).map { ThemeMode.fromKey(it) }
     val accentOption: Flow<AccentOption> = dao.observePreference(KEY_ACCENT).map { AccentOption.fromKey(it) }
     val photosPerRow: Flow<Int> = dao.observePreference(KEY_PHOTOS_PER_ROW)
-        .map { it?.toIntOrNull()?.coerceIn(2, 5) ?: 3 }
+        .map { it?.toIntOrNull()?.let { raw -> GridDensity.normalizeColumns(raw) } ?: 3 }
+    val isMonthView: Flow<Boolean> = dao.observePreference(KEY_GRID_MONTH_VIEW)
+        .map { it == "true" }
     val cornerStyle: Flow<TileCornerStyle> = dao.observePreference(KEY_CORNER_STYLE)
         .map { TileCornerStyle.fromKey(it) }
     val showPlaceNames: Flow<Boolean> = dao.observePreference(KEY_SHOW_PLACE_NAMES)
         .map { it != "false" }
     val showVideoLength: Flow<Boolean> = dao.observePreference(KEY_SHOW_VIDEO_LENGTH)
         .map { it != "false" }
+
+    val amoledBlack: Flow<Boolean> = dao.observePreference(KEY_AMOLED_BLACK)
+        .map { it == "true" }
+    val tileSpacing: Flow<TileSpacing> = dao.observePreference(KEY_TILE_SPACING)
+        .map { TileSpacing.fromKey(it) }
+    val tileAspect: Flow<TileAspect> = dao.observePreference(KEY_TILE_ASPECT)
+        .map { TileAspect.fromKey(it) }
+    val sortOrder: Flow<MediaSortOrder> = dao.observePreference(KEY_SORT_ORDER)
+        .map { MediaSortOrder.fromKey(it) }
+    val showFilenames: Flow<Boolean> = dao.observePreference(KEY_SHOW_FILENAMES)
+        .map { it == "true" }
+    val showFavouriteBadge: Flow<Boolean> = dao.observePreference(KEY_SHOW_FAVOURITE_BADGE)
+        .map { it != "false" }
+    val showItemCounts: Flow<Boolean> = dao.observePreference(KEY_SHOW_ITEM_COUNTS)
+        .map { it != "false" }
+    val slideshowIntervalSec: Flow<Int> = dao.observePreference(KEY_SLIDESHOW_INTERVAL_SEC)
+        .map { raw -> raw?.toIntOrNull()?.takeIf { it in SUPPORTED_SLIDESHOW_SECONDS } ?: 3 }
+    val slideshowLoop: Flow<Boolean> = dao.observePreference(KEY_SLIDESHOW_LOOP)
+        .map { it != "false" }
+    val shareSaveFolder: Flow<String> = dao.observePreference(KEY_SHARE_SAVE_FOLDER)
+        .map { ShareReceiveFolder.normalize(it) }
 
     val customizeSettings: Flow<CustomizeSettings> = combine(
         themeMode,
@@ -70,6 +99,26 @@ class MemoryRepository(
         )
     }.combine(showVideoLength) { partial, showLength ->
         partial.copy(showVideoLength = showLength)
+    }.combine(isMonthView) { partial, monthView ->
+        partial.copy(isMonthView = monthView)
+    }.combine(amoledBlack) { partial, amoled ->
+        partial.copy(amoledBlack = amoled)
+    }.combine(tileSpacing) { partial, spacing ->
+        partial.copy(tileSpacing = spacing)
+    }.combine(tileAspect) { partial, aspect ->
+        partial.copy(tileAspect = aspect)
+    }.combine(sortOrder) { partial, order ->
+        partial.copy(sortOrder = order)
+    }.combine(showFilenames) { partial, names ->
+        partial.copy(showFilenames = names)
+    }.combine(showFavouriteBadge) { partial, favBadge ->
+        partial.copy(showFavouriteBadge = favBadge)
+    }.combine(showItemCounts) { partial, counts ->
+        partial.copy(showItemCounts = counts)
+    }.combine(slideshowIntervalSec) { partial, interval ->
+        partial.copy(slideshowIntervalSec = interval)
+    }.combine(slideshowLoop) { partial, loop ->
+        partial.copy(slideshowLoop = loop)
     }
 
     val testNote: Flow<String> = dao.observePreference(KEY_TEST_NOTE).map { it.orEmpty() }
@@ -121,17 +170,13 @@ class MemoryRepository(
     val vaultLockedItems: Flow<List<VaultItemEntity>> = vaultDao?.observeLockedItems()
         ?: kotlinx.coroutines.flow.flowOf(emptyList())
 
-    // Automatic encryption preferences (11-Automatic-encryption).
-    val autoEncryptNewItems: Flow<Boolean> = dao.observePreference(KEY_AUTO_ENCRYPT_NEW)
-        .map { it != "false" }
-    val encryptCamera: Flow<Boolean> = dao.observePreference(KEY_ENCRYPT_CAMERA)
-        .map { it != "false" }
-    val encryptWhatsApp: Flow<Boolean> = dao.observePreference(KEY_ENCRYPT_WHATSAPP)
-        .map { it != "false" }
-    val encryptDownloads: Flow<Boolean> = dao.observePreference(KEY_ENCRYPT_DOWNLOADS)
-        .map { it != "false" }
+    // Vault-only encryption policy: regular gallery folders are never auto-encrypted.
+    val autoEncryptNewItems: Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false)
+    val encryptCamera: Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false)
+    val encryptWhatsApp: Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false)
+    val encryptDownloads: Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false)
     val removeOriginalsAfterBackup: Flow<Boolean> = dao.observePreference(KEY_REMOVE_ORIGINALS_AFTER_BACKUP)
-        .map { it != "false" }
+        .map { it == "true" }
 
     val encryptionSettings: Flow<EncryptionSettings> = combine(
         autoEncryptNewItems,
@@ -177,7 +222,19 @@ class MemoryRepository(
     }
 
     suspend fun setPhotosPerRow(columns: Int) {
-        dao.putPreference(AppPreferenceEntity(KEY_PHOTOS_PER_ROW, columns.coerceIn(2, 5).toString(), System.currentTimeMillis()))
+        val now = System.currentTimeMillis()
+        dao.putPreference(AppPreferenceEntity(KEY_PHOTOS_PER_ROW, GridDensity.normalizeColumns(columns).toString(), now))
+        dao.putPreference(AppPreferenceEntity(KEY_GRID_MONTH_VIEW, "false", now))
+    }
+
+    suspend fun setGridDensity(density: GridDensity) {
+        val now = System.currentTimeMillis()
+        if (density.isMonthView) {
+            dao.putPreference(AppPreferenceEntity(KEY_GRID_MONTH_VIEW, "true", now))
+        } else {
+            dao.putPreference(AppPreferenceEntity(KEY_PHOTOS_PER_ROW, density.columns.toString(), now))
+            dao.putPreference(AppPreferenceEntity(KEY_GRID_MONTH_VIEW, "false", now))
+        }
     }
 
     suspend fun setCornerStyle(style: TileCornerStyle) {
@@ -192,14 +249,61 @@ class MemoryRepository(
         dao.putPreference(AppPreferenceEntity(KEY_SHOW_VIDEO_LENGTH, show.toString(), System.currentTimeMillis()))
     }
 
+    suspend fun setAmoledBlack(enabled: Boolean) {
+        dao.putPreference(AppPreferenceEntity(KEY_AMOLED_BLACK, enabled.toString(), System.currentTimeMillis()))
+    }
+
+    suspend fun setTileSpacing(spacing: TileSpacing) {
+        dao.putPreference(AppPreferenceEntity(KEY_TILE_SPACING, spacing.storageKey, System.currentTimeMillis()))
+    }
+
+    suspend fun setTileAspect(aspect: TileAspect) {
+        dao.putPreference(AppPreferenceEntity(KEY_TILE_ASPECT, aspect.storageKey, System.currentTimeMillis()))
+    }
+
+    suspend fun setSortOrder(order: MediaSortOrder) {
+        dao.putPreference(AppPreferenceEntity(KEY_SORT_ORDER, order.storageKey, System.currentTimeMillis()))
+    }
+
+    suspend fun setShowFilenames(show: Boolean) {
+        dao.putPreference(AppPreferenceEntity(KEY_SHOW_FILENAMES, show.toString(), System.currentTimeMillis()))
+    }
+
+    suspend fun setShowFavouriteBadge(show: Boolean) {
+        dao.putPreference(AppPreferenceEntity(KEY_SHOW_FAVOURITE_BADGE, show.toString(), System.currentTimeMillis()))
+    }
+
+    suspend fun setShowItemCounts(show: Boolean) {
+        dao.putPreference(AppPreferenceEntity(KEY_SHOW_ITEM_COUNTS, show.toString(), System.currentTimeMillis()))
+    }
+
+    suspend fun setSlideshowIntervalSec(seconds: Int) {
+        val safe = seconds.takeIf { it in SUPPORTED_SLIDESHOW_SECONDS } ?: 3
+        dao.putPreference(AppPreferenceEntity(KEY_SLIDESHOW_INTERVAL_SEC, safe.toString(), System.currentTimeMillis()))
+    }
+
+    suspend fun setSlideshowLoop(loop: Boolean) {
+        dao.putPreference(AppPreferenceEntity(KEY_SLIDESHOW_LOOP, loop.toString(), System.currentTimeMillis()))
+    }
+
     suspend fun resetCustomizeSettings() {
         val now = System.currentTimeMillis()
         dao.putPreference(AppPreferenceEntity(KEY_THEME_MODE, ThemeMode.SYSTEM.storageKey, now))
+        dao.putPreference(AppPreferenceEntity(KEY_AMOLED_BLACK, "false", now))
         dao.putPreference(AppPreferenceEntity(KEY_ACCENT, AccentOption.COBALT.storageKey, now))
         dao.putPreference(AppPreferenceEntity(KEY_PHOTOS_PER_ROW, "3", now))
+        dao.putPreference(AppPreferenceEntity(KEY_GRID_MONTH_VIEW, "false", now))
         dao.putPreference(AppPreferenceEntity(KEY_CORNER_STYLE, TileCornerStyle.ROUND.storageKey, now))
+        dao.putPreference(AppPreferenceEntity(KEY_TILE_SPACING, TileSpacing.NORMAL.storageKey, now))
+        dao.putPreference(AppPreferenceEntity(KEY_TILE_ASPECT, TileAspect.SQUARE.storageKey, now))
+        dao.putPreference(AppPreferenceEntity(KEY_SORT_ORDER, MediaSortOrder.NEWEST.storageKey, now))
         dao.putPreference(AppPreferenceEntity(KEY_SHOW_PLACE_NAMES, "true", now))
         dao.putPreference(AppPreferenceEntity(KEY_SHOW_VIDEO_LENGTH, "true", now))
+        dao.putPreference(AppPreferenceEntity(KEY_SHOW_FILENAMES, "false", now))
+        dao.putPreference(AppPreferenceEntity(KEY_SHOW_FAVOURITE_BADGE, "true", now))
+        dao.putPreference(AppPreferenceEntity(KEY_SHOW_ITEM_COUNTS, "true", now))
+        dao.putPreference(AppPreferenceEntity(KEY_SLIDESHOW_INTERVAL_SEC, "3", now))
+        dao.putPreference(AppPreferenceEntity(KEY_SLIDESHOW_LOOP, "true", now))
     }
 
     suspend fun saveTestNote(note: String) {
@@ -348,22 +452,22 @@ class MemoryRepository(
         vaultDao?.assignToAlbum(itemId, albumId)
     }
 
-    // --- Automatic encryption prefs ---
+    // --- Encryption prefs (strictly Vault-only for media files) ---
 
     suspend fun setAutoEncryptNewItems(enabled: Boolean) {
-        dao.putPreference(AppPreferenceEntity(KEY_AUTO_ENCRYPT_NEW, enabled.toString(), System.currentTimeMillis()))
+        dao.putPreference(AppPreferenceEntity(KEY_AUTO_ENCRYPT_NEW, "false", System.currentTimeMillis()))
     }
 
     suspend fun setEncryptCamera(enabled: Boolean) {
-        dao.putPreference(AppPreferenceEntity(KEY_ENCRYPT_CAMERA, enabled.toString(), System.currentTimeMillis()))
+        dao.putPreference(AppPreferenceEntity(KEY_ENCRYPT_CAMERA, "false", System.currentTimeMillis()))
     }
 
     suspend fun setEncryptWhatsApp(enabled: Boolean) {
-        dao.putPreference(AppPreferenceEntity(KEY_ENCRYPT_WHATSAPP, enabled.toString(), System.currentTimeMillis()))
+        dao.putPreference(AppPreferenceEntity(KEY_ENCRYPT_WHATSAPP, "false", System.currentTimeMillis()))
     }
 
     suspend fun setEncryptDownloads(enabled: Boolean) {
-        dao.putPreference(AppPreferenceEntity(KEY_ENCRYPT_DOWNLOADS, enabled.toString(), System.currentTimeMillis()))
+        dao.putPreference(AppPreferenceEntity(KEY_ENCRYPT_DOWNLOADS, "false", System.currentTimeMillis()))
     }
 
     suspend fun setRemoveOriginalsAfterBackup(afterBackup: Boolean) {
@@ -395,6 +499,11 @@ class MemoryRepository(
 
     suspend fun setAppIconOption(option: AppIconOption) {
         dao.putPreference(AppPreferenceEntity(KEY_APP_ICON, option.storageKey, System.currentTimeMillis()))
+    }
+
+    suspend fun setShareSaveFolder(folderKey: String) {
+        val normalized = ShareReceiveFolder.normalize(folderKey)
+        dao.putPreference(AppPreferenceEntity(KEY_SHARE_SAVE_FOLDER, normalized, System.currentTimeMillis()))
     }
 
     suspend fun recordBackupCompleted(timestampMillis: Long, itemCount: Int) {
@@ -430,11 +539,22 @@ class MemoryRepository(
 
     companion object {
         const val KEY_THEME_MODE = "theme_mode"
+        const val KEY_AMOLED_BLACK = "amoled_black"
         const val KEY_ACCENT = "accent_option"
         const val KEY_PHOTOS_PER_ROW = "photos_per_row"
+        const val KEY_GRID_MONTH_VIEW = "grid_month_view"
         const val KEY_CORNER_STYLE = "corner_style"
+        const val KEY_TILE_SPACING = "tile_spacing"
+        const val KEY_TILE_ASPECT = "tile_aspect"
+        const val KEY_SORT_ORDER = "media_sort_order"
         const val KEY_SHOW_PLACE_NAMES = "show_place_names"
         const val KEY_SHOW_VIDEO_LENGTH = "show_video_length"
+        const val KEY_SHOW_FILENAMES = "show_filenames"
+        const val KEY_SHOW_FAVOURITE_BADGE = "show_favourite_badge"
+        const val KEY_SHOW_ITEM_COUNTS = "show_item_counts"
+        const val KEY_SLIDESHOW_INTERVAL_SEC = "slideshow_interval_sec"
+        const val KEY_SLIDESHOW_LOOP = "slideshow_loop"
+        val SUPPORTED_SLIDESHOW_SECONDS: Set<Int> = setOf(3, 5, 10)
         const val KEY_TEST_NOTE = "phase0_test_note"
         const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
         const val KEY_ONBOARDING_STEP = "onboarding_step"
@@ -449,16 +569,27 @@ class MemoryRepository(
         const val KEY_APP_ICON = "app_icon_option"
         const val KEY_LAST_BACKUP_AT = "backup_last_completed_at"
         const val KEY_LAST_BACKUP_COUNT = "backup_last_item_count"
+        const val KEY_SHARE_SAVE_FOLDER = "share_save_folder"
         const val CURRENT_GUIDE_VERSION = 2
 
         // Explicit allow-list so Vault PIN hashes, salts, recovery codes, or raw keys are never exported.
         val BACKUP_SAFE_PREF_KEYS: Set<String> = setOf(
             KEY_THEME_MODE,
+            KEY_AMOLED_BLACK,
             KEY_ACCENT,
             KEY_PHOTOS_PER_ROW,
+            KEY_GRID_MONTH_VIEW,
             KEY_CORNER_STYLE,
+            KEY_TILE_SPACING,
+            KEY_TILE_ASPECT,
+            KEY_SORT_ORDER,
             KEY_SHOW_PLACE_NAMES,
             KEY_SHOW_VIDEO_LENGTH,
+            KEY_SHOW_FILENAMES,
+            KEY_SHOW_FAVOURITE_BADGE,
+            KEY_SHOW_ITEM_COUNTS,
+            KEY_SLIDESHOW_INTERVAL_SEC,
+            KEY_SLIDESHOW_LOOP,
             KEY_AUTO_ENCRYPT_NEW,
             KEY_ENCRYPT_CAMERA,
             KEY_ENCRYPT_WHATSAPP,
@@ -466,7 +597,8 @@ class MemoryRepository(
             KEY_REMOVE_ORIGINALS_AFTER_BACKUP,
             KEY_AUTO_CLEAN_EXACT,
             KEY_DISMISSED_EVENTS,
-            KEY_APP_ICON
+            KEY_APP_ICON,
+            KEY_SHARE_SAVE_FOLDER
         )
     }
 }

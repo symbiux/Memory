@@ -1,11 +1,19 @@
 package com.symbiux.memory.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -47,6 +55,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
@@ -75,6 +84,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -83,10 +93,12 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -112,12 +124,17 @@ import com.symbiux.memory.data.media.SelectionTypeFilter
 import com.symbiux.memory.data.media.formatDuration
 import com.symbiux.memory.data.media.formatSelectionSummary
 import com.symbiux.memory.ui.components.CircularIconButton
+import com.symbiux.memory.ui.components.CompactMonthGrid
 import com.symbiux.memory.ui.components.DateScrollbar
+import com.symbiux.memory.ui.components.PinchZoomGridContainer
+import com.symbiux.memory.ui.components.SelectionRangeHelper
 import com.symbiux.memory.ui.components.ShareMenuCard
 import com.symbiux.memory.ui.theme.CustomizeSettings
 import com.symbiux.memory.ui.theme.FloatingPillDark
 import com.symbiux.memory.ui.theme.FloatingPillLight
+import com.symbiux.memory.ui.theme.GridDensity
 import com.symbiux.memory.ui.theme.LocalIsDarkTheme
+import com.symbiux.memory.ui.theme.LocalReduceMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -138,6 +155,7 @@ fun GalleryScreen(
     isLoadingMore: Boolean,
     hasMorePages: Boolean,
     onRequestAccess: () -> Unit,
+    onOpenAppSettings: () -> Unit = {},
     onFilterChange: (MediaFilter) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onLoadMore: () -> Unit,
@@ -150,14 +168,26 @@ fun GalleryScreen(
     onSelectionAddToAlbum: () -> Unit,
     onSelectionHide: () -> Unit = {},
     onSelectionFavourite: () -> Unit,
+    onSelectionCleanMetadata: () -> Unit = {},
     onSelectionDelete: () -> Unit,
     onPullOpenVault: () -> Unit = {},
+    onGridDensityChange: (GridDensity) -> Unit = {},
+    mediaRevision: Map<Long, Int> = emptyMap(),
+    scrollToMediaId: Long? = null,
+    onScrollToMediaHandled: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isSelectionMode = selectedIds.isNotEmpty()
+    val reduceMotion = LocalReduceMotion.current
+    val gridDensity = if (isSelectionMode && customize.gridDensity.isMonthView) {
+        GridDensity.from(customize.photosPerRow, false)
+    } else {
+        customize.gridDensity
+    }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var selectionGroupMode by rememberSaveable { mutableStateOf(SelectionGroupMode.DATE) }
     var selectionTypeFilter by rememberSaveable { mutableStateOf(SelectionTypeFilter.ALL) }
+    var pendingAnchorMediaId by remember { mutableStateOf<Long?>(null) }
 
     BackHandler(enabled = isSelectionMode) {
         onSelectionChange(emptySet())
@@ -180,42 +210,148 @@ fun GalleryScreen(
         }
     }
 
-    val canonicalDisplayed = remember(displayedItems) {
-        MediaDateGrouper.sortCanonical(displayedItems)
+    val canonicalDisplayed = remember(displayedItems, customize.sortOrder) {
+        MediaDateGrouper.sortItems(displayedItems, customize.sortOrder)
     }
 
-    val rows = remember(canonicalDisplayed, todayLabel, yesterdayLabel, placeNames, isSelectionMode, selectionGroupMode, unknownPlaceLabel) {
+    val rows = remember(canonicalDisplayed, todayLabel, yesterdayLabel, placeNames, isSelectionMode, selectionGroupMode, unknownPlaceLabel, customize.sortOrder) {
         if (isSelectionMode && selectionGroupMode == SelectionGroupMode.LOCATION) {
             MediaDateGrouper.groupByLocation(canonicalDisplayed, placeNames, unknownPlaceLabel)
-        } else {
+        } else if (customize.sortOrder == com.symbiux.memory.ui.theme.MediaSortOrder.NEWEST ||
+            customize.sortOrder == com.symbiux.memory.ui.theme.MediaSortOrder.OLDEST
+        ) {
             MediaDateGrouper.groupByDayMonthYear(
                 items = canonicalDisplayed,
                 todayLabel = todayLabel,
                 yesterdayLabel = yesterdayLabel,
                 placeNames = placeNames
             )
+        } else {
+            canonicalDisplayed.mapIndexed { idx, media ->
+                GalleryRow.Item(media = media, globalIndex = idx)
+            }
         }
     }
 
+    val unknownMonthLabel = stringResource(R.string.grid_month_unknown)
+    val monthRows = remember(canonicalDisplayed, unknownMonthLabel) {
+        MediaDateGrouper.groupByYearAndMonth(canonicalDisplayed, unknownLabel = unknownMonthLabel)
+    }
+
     val gridState = rememberLazyGridState()
+    val monthGridState = rememberLazyGridState()
     val coroutineScope = rememberCoroutineScope()
     val tileBoundsMap = remember { mutableMapOf<Long, Rect>() }
+    val orderedItemIds = remember(canonicalDisplayed) { canonicalDisplayed.map { it.id } }
+    val latestOrderedIds by rememberUpdatedState(orderedItemIds)
+    val latestSelectedIds by rememberUpdatedState(selectedIds)
+    val latestOnSelectionChange by rememberUpdatedState(onSelectionChange)
+    var lastSelectionAnchorId by remember { mutableStateOf<Long?>(null) }
     var dragActive by remember { mutableStateOf(false) }
     var dragAutoScrollSpeed by remember { mutableFloatStateOf(0f) }
+    var dragAnchorId by remember { mutableStateOf<Long?>(null) }
+    var dragBaseSelection by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var dragLastRootX by remember { mutableFloatStateOf(0f) }
+    var dragLastRootY by remember { mutableFloatStateOf(0f) }
+    var gridTopY by remember { mutableFloatStateOf(0f) }
+    var gridBottomY by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isSelectionMode) {
+        if (!isSelectionMode) {
+            lastSelectionAnchorId = null
+            dragActive = false
+            dragAutoScrollSpeed = 0f
+            dragAnchorId = null
+        }
+    }
 
-    // Smooth auto-scroll while dragging a finger near the top or bottom edge during selection.
+    // Scroll to viewer's last viewed photo when closing the full-screen viewer.
+    LaunchedEffect(scrollToMediaId, rows, monthRows, gridDensity) {
+        val targetId = scrollToMediaId ?: return@LaunchedEffect
+        if (gridDensity.isMonthView) {
+            val targetItem = canonicalDisplayed.firstOrNull { it.id == targetId }
+            if (targetItem != null) {
+                val monthIdx = if (targetItem.dateMillis <= 0L) {
+                    monthRows.indexOfFirst { it is com.symbiux.memory.data.media.MonthGridRow.MonthTile && it.year == 0 }
+                } else {
+                    val d = java.time.Instant.ofEpochMilli(targetItem.dateMillis)
+                        .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                    monthRows.indexOfFirst {
+                        it is com.symbiux.memory.data.media.MonthGridRow.MonthTile &&
+                            it.year == d.year && it.month == d.monthValue
+                    }
+                }
+                if (monthIdx >= 0) monthGridState.scrollToItem(monthIdx)
+            }
+        } else {
+            val idx = rows.indexOfFirst { it is GalleryRow.Item && it.media.id == targetId }
+            if (idx >= 0) gridState.scrollToItem(idx)
+        }
+        onScrollToMediaHandled()
+    }
+
+    // Preserve the exact top visible photo/month whenever grid density changes via pinch.
+    LaunchedEffect(gridDensity, rows.size, monthRows.size) {
+        val anchorId = pendingAnchorMediaId ?: return@LaunchedEffect
+        if (gridDensity.isMonthView) {
+            val targetItem = canonicalDisplayed.firstOrNull { it.id == anchorId }
+            val monthIdx = if (targetItem == null) {
+                -1
+            } else if (targetItem.dateMillis <= 0L) {
+                monthRows.indexOfFirst { it is com.symbiux.memory.data.media.MonthGridRow.MonthTile && it.year == 0 }
+            } else {
+                val d = java.time.Instant.ofEpochMilli(targetItem.dateMillis)
+                    .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                monthRows.indexOfFirst {
+                    it is com.symbiux.memory.data.media.MonthGridRow.MonthTile &&
+                        it.year == d.year && it.month == d.monthValue
+                }
+            }
+            if (monthIdx >= 0) monthGridState.scrollToItem(monthIdx)
+        } else {
+            val idx = rows.indexOfFirst { it is GalleryRow.Item && it.media.id == anchorId }
+            if (idx >= 0) gridState.scrollToItem(idx)
+        }
+        pendingAnchorMediaId = null
+    }
+
+    // Smooth auto-scroll while dragging a finger near the top or bottom edge during selection,
+    // continuously extending the in-line range selection as new tiles scroll under the finger.
     LaunchedEffect(dragActive, dragAutoScrollSpeed) {
         while (dragActive && dragAutoScrollSpeed != 0f) {
             gridState.scrollBy(dragAutoScrollSpeed)
+            val anchor = dragAnchorId
+            if (anchor != null) {
+                val hitId = tileBoundsMap.entries.firstOrNull {
+                    it.value.contains(Offset(dragLastRootX, dragLastRootY))
+                }?.key
+                if (hitId != null) {
+                    val rangeSet = SelectionRangeHelper.computeRangeSelection(
+                        orderedIds = latestOrderedIds,
+                        baseSelection = dragBaseSelection,
+                        anchorId = anchor,
+                        currentId = hitId
+                    )
+                    if (rangeSet != latestSelectedIds) {
+                        latestOnSelectionChange(rangeSet)
+                    }
+                }
+            }
             delay(16L)
         }
     }
 
-    val shouldLoadMore by remember(hasMorePages, rows.size) {
+    val shouldLoadMore by remember(hasMorePages, rows.size, monthRows.size, gridDensity) {
         derivedStateOf {
-            if (!hasMorePages || rows.isEmpty()) return@derivedStateOf false
-            val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisible >= rows.size - 40
+            if (!hasMorePages) return@derivedStateOf false
+            if (gridDensity.isMonthView) {
+                if (monthRows.isEmpty()) return@derivedStateOf false
+                val lastVisible = monthGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= monthRows.size - 6
+            } else {
+                if (rows.isEmpty()) return@derivedStateOf false
+                val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= rows.size - 40
+            }
         }
     }
     LaunchedEffect(shouldLoadMore) {
@@ -227,14 +363,17 @@ fun GalleryScreen(
     }
 
     // Pull-down-to-open-Vault reveal state matching 10-Pull-to-open-vault mockup.
-    // This is the ONLY way to open the Vault — works from grid overscroll, header drag,
-    // and empty/no-permission screens, opening on release or after holding at 100%.
+    // Must start from the bottom 50% of the screen and be held for 1 full second (1000ms).
+    // Upper-half swipe-down does NOT trigger or reveal the Vault; early release cancels.
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val latestOnPullOpenVault by rememberUpdatedState(onPullOpenVault)
     val maxPullPx = with(density) { 164.dp.toPx() }
     val triggerPullPx = with(density) { 96.dp.toPx() }
+    var containerHeightPx by remember { mutableFloatStateOf(0f) }
+    var touchStartedInBottomHalf by remember { mutableStateOf(false) }
     var vaultPullPx by remember { mutableFloatStateOf(0f) }
+    var vaultHoldProgress by remember { mutableFloatStateOf(0f) }
     var vaultTriggeredThisPull by remember { mutableStateOf(false) }
     var lastHapticReady by remember { mutableStateOf(false) }
     val pullProgress = (vaultPullPx / triggerPullPx).coerceIn(0f, 1f)
@@ -244,13 +383,15 @@ fun GalleryScreen(
         if (!vaultTriggeredThisPull) {
             vaultTriggeredThisPull = true
             vaultPullPx = 0f
+            vaultHoldProgress = 0f
             lastHapticReady = false
+            touchStartedInBottomHalf = false
             latestOnPullOpenVault()
         }
     }
 
     fun updatePullDelta(deltaY: Float): Float {
-        if (!isPullEnabled) return 0f
+        if (!isPullEnabled || !touchStartedInBottomHalf) return 0f
         if (deltaY > 0f) {
             val next = (vaultPullPx + deltaY * 0.78f).coerceIn(0f, maxPullPx)
             vaultPullPx = next
@@ -264,29 +405,44 @@ fun GalleryScreen(
             val next = (vaultPullPx + deltaY).coerceIn(0f, maxPullPx)
             val used = next - vaultPullPx
             vaultPullPx = next
-            if (next < triggerPullPx) lastHapticReady = false
+            if (next < triggerPullPx) {
+                lastHapticReady = false
+                vaultHoldProgress = 0f
+            }
             return used
         }
         return 0f
     }
 
     fun settlePull() {
-        if (vaultPullPx >= triggerPullPx && isPullEnabled) {
-            fireOpenVaultOnce()
-        } else {
-            vaultPullPx = 0f
-            lastHapticReady = false
-        }
+        // Never open on quick release — user must hold for the full 1-second timer.
+        vaultPullPx = 0f
+        vaultHoldProgress = 0f
+        lastHapticReady = false
         vaultTriggeredThisPull = false
+        touchStartedInBottomHalf = false
     }
 
-    // Hold-to-open: if the user keeps pulling at 100% for 350ms, open Vault automatically.
-    LaunchedEffect(pullProgress >= 1f, isPullEnabled) {
-        if (isPullEnabled && pullProgress >= 1f && !vaultTriggeredThisPull) {
-            delay(350L)
-            if (vaultPullPx >= triggerPullPx) {
-                fireOpenVaultOnce()
+    // Hold-to-open: user must keep pulling at 100% for a full 1000ms to open the Vault.
+    LaunchedEffect(pullProgress >= 1f, isPullEnabled, touchStartedInBottomHalf) {
+        if (isPullEnabled && touchStartedInBottomHalf && pullProgress >= 1f && !vaultTriggeredThisPull) {
+            val holdDuration = SelectionRangeHelper.VAULT_PULL_HOLD_MILLIS
+            val startNanos = System.nanoTime()
+            while (true) {
+                if (vaultPullPx < triggerPullPx || !touchStartedInBottomHalf) {
+                    vaultHoldProgress = 0f
+                    return@LaunchedEffect
+                }
+                val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+                vaultHoldProgress = (elapsedMs.toFloat() / holdDuration.toFloat()).coerceIn(0f, 1f)
+                if (elapsedMs >= holdDuration) {
+                    fireOpenVaultOnce()
+                    return@LaunchedEffect
+                }
+                delay(16L)
             }
+        } else {
+            vaultHoldProgress = 0f
         }
     }
 
@@ -306,9 +462,12 @@ fun GalleryScreen(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (!isPullEnabled) return Offset.Zero
-                val atTop = displayedItems.isEmpty() ||
-                    (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0)
+                if (!isPullEnabled || !touchStartedInBottomHalf) return Offset.Zero
+                val atTop = displayedItems.isEmpty() || if (gridDensity.isMonthView) {
+                    monthGridState.firstVisibleItemIndex == 0 && monthGridState.firstVisibleItemScrollOffset == 0
+                } else {
+                    gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
+                }
                 if (source == NestedScrollSource.UserInput && available.y > 0f && atTop) {
                     val used = updatePullDelta(available.y)
                     return Offset(0f, used)
@@ -333,19 +492,50 @@ fun GalleryScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .onSizeChanged { containerHeightPx = it.height.toFloat() }
             .background(if (vaultPullPx > 4f) VaultBackgroundDark else MaterialTheme.colorScheme.background)
+            .pointerInput(isPullEnabled) {
+                // Capture touch-down Y at Initial pass so upper-half swipes can NEVER arm Vault pull.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    touchStartedInBottomHalf = SelectionRangeHelper.isVaultPullStartAllowed(
+                        downY = down.position.y,
+                        containerHeightPx = containerHeightPx
+                    )
+                    if (!touchStartedInBottomHalf && vaultPullPx > 0f) {
+                        settlePull()
+                    }
+                    // Wait until all pointers are lifted, then ensure incomplete pull resets cleanly.
+                    do {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    } while (event.changes.any { it.pressed })
+                    if (!vaultTriggeredThisPull && vaultPullPx > 0f) {
+                        settlePull()
+                    }
+                    touchStartedInBottomHalf = false
+                }
+            }
             .nestedScroll(vaultNestedScroll)
             .pointerInput(isPullEnabled, displayedItems.isEmpty()) {
-                // Allows pulling down directly on the header, filter chips, empty screen,
-                // or no-permission view where LazyVerticalGrid isn't emitting nested scroll.
+                // Allows pulling down from the bottom 50% on empty/no-permission screens too.
                 if (!isPullEnabled) return@pointerInput
                 detectVerticalDragGestures(
-                    onDragStart = { vaultTriggeredThisPull = false },
+                    onDragStart = { startOffset ->
+                        vaultTriggeredThisPull = false
+                        touchStartedInBottomHalf = SelectionRangeHelper.isVaultPullStartAllowed(
+                            downY = startOffset.y,
+                            containerHeightPx = containerHeightPx
+                        )
+                    },
                     onDragEnd = { settlePull() },
                     onDragCancel = { settlePull() },
                     onVerticalDrag = { _, dragAmount ->
-                        val atTop = displayedItems.isEmpty() ||
-                            (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0)
+                        if (!touchStartedInBottomHalf) return@detectVerticalDragGestures
+                        val atTop = displayedItems.isEmpty() || if (gridDensity.isMonthView) {
+                            monthGridState.firstVisibleItemIndex == 0 && monthGridState.firstVisibleItemScrollOffset == 0
+                        } else {
+                            gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
+                        }
                         if (atTop || vaultPullPx > 0f) {
                             updatePullDelta(dragAmount)
                         }
@@ -356,6 +546,7 @@ fun GalleryScreen(
     ) {
         // Dark Vault pull indicator revealed behind the rounded Photos sheet (10-Pull-to-open-vault).
         if (vaultPullPx > 10f) {
+            val ringProgress = if (pullProgress >= 1f) vaultHoldProgress else pullProgress * 0.4f
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -367,7 +558,7 @@ fun GalleryScreen(
             ) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.size(60.dp)) {
                     CircularProgressIndicator(
-                        progress = { pullProgress },
+                        progress = { ringProgress },
                         color = VaultDotStroke,
                         trackColor = Color.White.copy(alpha = 0.16f),
                         strokeWidth = 4.dp,
@@ -383,7 +574,11 @@ fun GalleryScreen(
                 }
                 Text(
                     text = stringResource(
-                        if (pullProgress >= 1f) R.string.vault_pull_release else R.string.vault_pull_keep_holding
+                        when {
+                            vaultHoldProgress >= 1f -> R.string.vault_pull_opening
+                            pullProgress >= 1f -> R.string.vault_pull_hold_1s
+                            else -> R.string.vault_pull_keep_holding
+                        }
                     ),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = Color.White
@@ -503,7 +698,7 @@ fun GalleryScreen(
             }
 
             if (!isSelectionMode) {
-                // Slim banner shown when Android 14+ "selected photos only" is active.
+                // Clear banner shown when Android 14+ "selected photos only" is active.
                 if (accessState == MediaAccessState.PARTIAL) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -513,22 +708,40 @@ fun GalleryScreen(
                             .padding(horizontal = 20.dp, vertical = 4.dp)
                             .testTag("partial_access_banner")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 6.dp)
                         ) {
                             Text(
                                 text = stringResource(R.string.perm_partial_banner),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.weight(1f)
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
-                            TextButton(
-                                onClick = onRequestAccess,
-                                modifier = Modifier.heightIn(min = 48.dp)
+                            Text(
+                                text = stringResource(R.string.perm_partial_banner_detail),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f)
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.End,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(stringResource(R.string.perm_manage_button))
+                                TextButton(
+                                    onClick = onOpenAppSettings,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("partial_access_open_settings_button")
+                                ) {
+                                    Text(stringResource(R.string.perm_open_settings))
+                                }
+                                TextButton(
+                                    onClick = onRequestAccess,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("partial_access_allow_all_button")
+                                ) {
+                                    Text(stringResource(R.string.perm_manage_button))
+                                }
                             }
                         }
                     }
@@ -539,6 +752,7 @@ fun GalleryScreen(
                     activeFilter = activeFilter,
                     counts = counts,
                     favouritesCount = favouriteIds.size,
+                    showItemCounts = customize.showItemCounts,
                     onFilterChange = onFilterChange
                 )
             }
@@ -583,137 +797,294 @@ fun GalleryScreen(
                 }
 
                 else -> {
-                    var gridTopY by remember { mutableFloatStateOf(0f) }
-                    var gridBottomY by remember { mutableFloatStateOf(0f) }
 
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Fixed(customize.photosPerRow.coerceIn(2, 5)),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 6.dp,
-                            bottom = 128.dp
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    PinchZoomGridContainer(
+                        density = gridDensity,
+                        enabled = !isSelectionMode,
+                        onDensityChange = { next ->
+                            val anchor = if (gridDensity.isMonthView) {
+                                val firstIdx = monthGridState.firstVisibleItemIndex
+                                monthRows.drop(firstIdx)
+                                    .filterIsInstance<com.symbiux.memory.data.media.MonthGridRow.MonthTile>()
+                                    .firstOrNull()?.firstMediaId
+                            } else {
+                                val firstIdx = gridState.firstVisibleItemIndex
+                                rows.drop(firstIdx)
+                                    .filterIsInstance<GalleryRow.Item>()
+                                    .firstOrNull()?.media?.id
+                            }
+                            pendingAnchorMediaId = anchor
+                            onGridDensityChange(next)
+                        },
                         modifier = Modifier
                             .fillMaxSize()
                             .windowInsetsPadding(WindowInsets.navigationBars)
-                            .onGloballyPositioned { coords ->
-                                val b = coords.boundsInRoot()
-                                gridTopY = b.top
-                                gridBottomY = b.bottom
-                            }
-                            .pointerInput(selectedIds, isSelectionMode) {
-                                // Drag-to-select across tiles with edge auto-scroll.
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = { offset ->
-                                        dragActive = true
-                                        val rootX = offset.x
-                                        val rootY = gridTopY + offset.y
-                                        tileBoundsMap.entries.firstOrNull { it.value.contains(androidx.compose.ui.geometry.Offset(rootX, rootY)) }
-                                            ?.key
-                                            ?.let { hitId ->
-                                                onSelectionChange(selectedIds + hitId)
-                                            }
-                                    },
-                                    onDragEnd = {
-                                        dragActive = false
-                                        dragAutoScrollSpeed = 0f
-                                    },
-                                    onDragCancel = {
-                                        dragActive = false
-                                        dragAutoScrollSpeed = 0f
-                                    },
-                                    onDrag = { change, _ ->
-                                        change.consume()
-                                        val rootX = change.position.x
-                                        val rootY = gridTopY + change.position.y
-                                        // Check edge auto-scroll zone (80px from top/bottom).
-                                        dragAutoScrollSpeed = when {
-                                            rootY < gridTopY + 120f -> -18f
-                                            rootY > gridBottomY - 140f -> 18f
-                                            else -> 0f
-                                        }
-                                        val hitId = tileBoundsMap.entries.firstOrNull {
-                                            it.value.contains(androidx.compose.ui.geometry.Offset(rootX, rootY))
-                                        }?.key
-                                        if (hitId != null && hitId !in selectedIds) {
-                                            coroutineScope.launch {
-                                                onSelectionChange(selectedIds + hitId)
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-                            .testTag("gallery_grid")
                     ) {
-                        items(
-                            items = rows,
-                            key = { it.stableKey },
-                            span = { row ->
-                                when (row) {
-                                    is GalleryRow.Header -> GridItemSpan(maxLineSpan)
-                                    is GalleryRow.Item -> GridItemSpan(1)
+                        AnimatedContent(
+                            targetState = gridDensity,
+                            transitionSpec = {
+                                if (reduceMotion) {
+                                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                                } else {
+                                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
                                 }
-                            }
-                        ) { row ->
-                            when (row) {
-                                is GalleryRow.Header -> GroupHeaderRow(
-                                    header = row,
-                                    isSelectionMode = isSelectionMode,
-                                    selectedIds = selectedIds,
-                                    showPlaceNames = customize.showPlaceNames,
-                                    onToggleGroup = {
-                                        val groupIds = row.memberIds.toSet()
-                                        if (groupIds.isNotEmpty() && groupIds.all { it in selectedIds }) {
-                                            onSelectionChange(selectedIds - groupIds)
-                                        } else {
-                                            onSelectionChange(selectedIds + groupIds)
-                                        }
-                                    }
-                                )
-                                is GalleryRow.Item -> MediaTile(
-                                    item = row.media,
-                                    isFavourite = row.media.id in favouriteIds,
-                                    isSelectionMode = isSelectionMode,
-                                    isSelected = row.media.id in selectedIds,
+                            },
+                            label = "gallery_density_anim"
+                        ) { activeDensity ->
+                            if (activeDensity.isMonthView) {
+                                CompactMonthGrid(
+                                    rows = monthRows,
+                                    gridState = monthGridState,
                                     cornerRadius = customize.cornerStyle.radius,
-                                    showVideoLength = customize.showVideoLength,
-                                    onBoundsChanged = { bounds -> tileBoundsMap[row.media.id] = bounds },
-                                    onClick = { bounds ->
-                                        if (isSelectionMode) {
-                                            val next = if (row.media.id in selectedIds) {
-                                                selectedIds - row.media.id
-                                            } else {
-                                                selectedIds + row.media.id
-                                            }
-                                            onSelectionChange(next)
-                                        } else {
-                                            if (onOpenMediaItem != null) {
-                                                onOpenMediaItem(row.media, canonicalDisplayed, bounds)
-                                            } else {
-                                                onOpenItem(row.globalIndex, bounds)
-                                            }
-                                        }
-                                    },
-                                    onLongClick = {
-                                        onSelectionChange(selectedIds + row.media.id)
+                                    contentPadding = PaddingValues(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = 6.dp,
+                                        bottom = 128.dp
+                                    ),
+                                    onMonthClick = { tile ->
+                                        pendingAnchorMediaId = tile.firstMediaId
+                                        onGridDensityChange(GridDensity.COL_3)
                                     }
                                 )
-                            }
-                        }
-
-                        if (isLoadingMore) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
+                            } else {
+                                val cols = activeDensity.columns
+                                val spacing = if (cols >= 7) {
+                                    (customize.tileSpacing.gap / 2f).coerceAtLeast(1.dp)
+                                } else {
+                                    customize.tileSpacing.gap
+                                }
+                                LazyVerticalGrid(
+                                    state = gridState,
+                                    columns = GridCells.Fixed(cols),
+                                    userScrollEnabled = !isSelectionMode,
+                                    contentPadding = PaddingValues(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = 6.dp,
+                                        bottom = 128.dp
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(spacing),
+                                    verticalArrangement = Arrangement.spacedBy(spacing),
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 18.dp)
+                                        .fillMaxSize()
+                                        .onGloballyPositioned { coords ->
+                                            val b = coords.boundsInRoot()
+                                            gridTopY = b.top
+                                            gridBottomY = b.bottom
+                                        }
+                                        .pointerInput(isSelectionMode) {
+                                            if (isSelectionMode) {
+                                                // Once 1+ photo/video is selected, swiping up/down selects every item in line.
+                                                detectDragGestures(
+                                                    onDragStart = { offset ->
+                                                        dragActive = true
+                                                        val rootX = offset.x
+                                                        val rootY = gridTopY + offset.y
+                                                        dragLastRootX = rootX
+                                                        dragLastRootY = rootY
+                                                        val hitId = tileBoundsMap.entries.firstOrNull {
+                                                            it.value.contains(Offset(rootX, rootY))
+                                                        }?.key
+                                                        val anchor = hitId ?: lastSelectionAnchorId ?: latestSelectedIds.lastOrNull()
+                                                        dragAnchorId = anchor
+                                                        dragBaseSelection = latestSelectedIds
+                                                        if (anchor != null) {
+                                                            lastSelectionAnchorId = anchor
+                                                            if (hitId != null) {
+                                                                val range = SelectionRangeHelper.computeRangeSelection(
+                                                                    orderedIds = latestOrderedIds,
+                                                                    baseSelection = dragBaseSelection,
+                                                                    anchorId = anchor,
+                                                                    currentId = hitId
+                                                                )
+                                                                latestOnSelectionChange(range)
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragEnd = {
+                                                        dragActive = false
+                                                        dragAutoScrollSpeed = 0f
+                                                        dragAnchorId = null
+                                                    },
+                                                    onDragCancel = {
+                                                        dragActive = false
+                                                        dragAutoScrollSpeed = 0f
+                                                        dragAnchorId = null
+                                                    },
+                                                    onDrag = { change, _ ->
+                                                        change.consume()
+                                                        val rootX = change.position.x
+                                                        val rootY = gridTopY + change.position.y
+                                                        dragLastRootX = rootX
+                                                        dragLastRootY = rootY
+                                                        dragAutoScrollSpeed = when {
+                                                            rootY < gridTopY + 120f -> -22f
+                                                            rootY > gridBottomY - 140f -> 22f
+                                                            else -> 0f
+                                                        }
+                                                        val hitId = tileBoundsMap.entries.firstOrNull {
+                                                            it.value.contains(Offset(rootX, rootY))
+                                                        }?.key
+                                                        if (hitId != null) {
+                                                            val anchor = dragAnchorId ?: hitId.also {
+                                                                dragAnchorId = it
+                                                                lastSelectionAnchorId = it
+                                                            }
+                                                            val range = SelectionRangeHelper.computeRangeSelection(
+                                                                orderedIds = latestOrderedIds,
+                                                                baseSelection = dragBaseSelection,
+                                                                anchorId = anchor,
+                                                                currentId = hitId
+                                                            )
+                                                            if (range != latestSelectedIds) {
+                                                                latestOnSelectionChange(range)
+                                                            }
+                                                        }
+                                                    }
+                                                )
+                                            } else {
+                                                // Long-press and drag selects an entire contiguous range in one gesture.
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = { offset ->
+                                                        dragActive = true
+                                                        val rootX = offset.x
+                                                        val rootY = gridTopY + offset.y
+                                                        dragLastRootX = rootX
+                                                        dragLastRootY = rootY
+                                                        dragBaseSelection = latestSelectedIds
+                                                        tileBoundsMap.entries.firstOrNull {
+                                                            it.value.contains(Offset(rootX, rootY))
+                                                        }?.key?.let { hitId ->
+                                                            dragAnchorId = hitId
+                                                            lastSelectionAnchorId = hitId
+                                                            latestOnSelectionChange(latestSelectedIds + hitId)
+                                                        }
+                                                    },
+                                                    onDragEnd = {
+                                                        dragActive = false
+                                                        dragAutoScrollSpeed = 0f
+                                                        dragAnchorId = null
+                                                    },
+                                                    onDragCancel = {
+                                                        dragActive = false
+                                                        dragAutoScrollSpeed = 0f
+                                                        dragAnchorId = null
+                                                    },
+                                                    onDrag = { change, _ ->
+                                                        change.consume()
+                                                        val rootX = change.position.x
+                                                        val rootY = gridTopY + change.position.y
+                                                        dragLastRootX = rootX
+                                                        dragLastRootY = rootY
+                                                        dragAutoScrollSpeed = when {
+                                                            rootY < gridTopY + 120f -> -22f
+                                                            rootY > gridBottomY - 140f -> 22f
+                                                            else -> 0f
+                                                        }
+                                                        val hitId = tileBoundsMap.entries.firstOrNull {
+                                                            it.value.contains(Offset(rootX, rootY))
+                                                        }?.key
+                                                        if (hitId != null) {
+                                                            val anchor = dragAnchorId ?: hitId.also {
+                                                                dragAnchorId = it
+                                                                lastSelectionAnchorId = it
+                                                            }
+                                                            val range = SelectionRangeHelper.computeRangeSelection(
+                                                                orderedIds = latestOrderedIds,
+                                                                baseSelection = dragBaseSelection,
+                                                                anchorId = anchor,
+                                                                currentId = hitId
+                                                            )
+                                                            if (range != latestSelectedIds) {
+                                                                latestOnSelectionChange(range)
+                                                            }
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        .testTag("gallery_grid")
                                 ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                                    items(
+                                        items = rows,
+                                        key = { it.stableKey },
+                                        span = { row ->
+                                            when (row) {
+                                                is GalleryRow.Header -> GridItemSpan(maxLineSpan)
+                                                is GalleryRow.Item -> GridItemSpan(1)
+                                            }
+                                        }
+                                    ) { row ->
+                                        when (row) {
+                                            is GalleryRow.Header -> GroupHeaderRow(
+                                                header = row,
+                                                isSelectionMode = isSelectionMode,
+                                                selectedIds = selectedIds,
+                                                showPlaceNames = customize.showPlaceNames,
+                                                onToggleGroup = {
+                                                    val groupIds = row.memberIds.toSet()
+                                                    if (groupIds.isNotEmpty() && groupIds.all { it in selectedIds }) {
+                                                        onSelectionChange(selectedIds - groupIds)
+                                                    } else {
+                                                        onSelectionChange(selectedIds + groupIds)
+                                                    }
+                                                }
+                                            )
+                                            is GalleryRow.Item -> MediaTile(
+                                                item = row.media,
+                                                revision = mediaRevision[row.media.id] ?: 0,
+                                                compactMode = cols >= 7,
+                                                isFavourite = row.media.id in favouriteIds,
+                                                isSelectionMode = isSelectionMode,
+                                                isSelected = row.media.id in selectedIds,
+                                                cornerRadius = if (cols >= 7) {
+                                                    (customize.cornerStyle.radius / 2f).coerceAtLeast(2.dp)
+                                                } else {
+                                                    customize.cornerStyle.radius
+                                                },
+                                                showVideoLength = customize.showVideoLength && cols <= 5,
+                                                showFavouriteBadge = customize.showFavouriteBadge,
+                                                showFilenames = customize.showFilenames && cols <= 4,
+                                                aspectRatio = customize.tileAspect.ratio,
+                                                onBoundsChanged = { bounds -> tileBoundsMap[row.media.id] = bounds },
+                                                onClick = { bounds ->
+                                                    if (isSelectionMode) {
+                                                        lastSelectionAnchorId = row.media.id
+                                                        val next = if (row.media.id in selectedIds) {
+                                                            selectedIds - row.media.id
+                                                        } else {
+                                                            selectedIds + row.media.id
+                                                        }
+                                                        onSelectionChange(next)
+                                                    } else {
+                                                        if (onOpenMediaItem != null) {
+                                                            onOpenMediaItem(row.media, canonicalDisplayed, bounds)
+                                                        } else {
+                                                            onOpenItem(row.globalIndex, bounds)
+                                                        }
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    lastSelectionAnchorId = row.media.id
+                                                    onSelectionChange(selectedIds + row.media.id)
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    if (isLoadingMore) {
+                                        item(span = { GridItemSpan(maxLineSpan) }) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 18.dp)
+                                            ) {
+                                                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -723,7 +1094,8 @@ fun GalleryScreen(
         }
 
         // Vertical date-based fast scrollbar (e.g., 3-Dec-26) synchronized with the Photos grid.
-        if (accessState != MediaAccessState.DENIED && rows.isNotEmpty() && !isSelectionMode) {
+        // Kept visible during selection mode so users can still jump anywhere in their library.
+        if (accessState != MediaAccessState.DENIED && rows.isNotEmpty() && !gridDensity.isMonthView) {
             DateScrollbar(
                 gridState = gridState,
                 rows = rows,
@@ -741,6 +1113,7 @@ fun GalleryScreen(
                 onAddToAlbum = onSelectionAddToAlbum,
                 onHide = onSelectionHide,
                 onFavourite = onSelectionFavourite,
+                onCleanMetadata = onSelectionCleanMetadata,
                 onDelete = onSelectionDelete,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
@@ -753,6 +1126,7 @@ private fun FilterChipsRow(
     activeFilter: MediaFilter,
     counts: MediaCounts,
     favouritesCount: Int,
+    showItemCounts: Boolean = true,
     onFilterChange: (MediaFilter) -> Unit
 ) {
     val entries = listOf(
@@ -791,12 +1165,14 @@ private fun FilterChipsRow(
                         color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1
                     )
-                    Text(
-                        text = "%,d".format(count),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                        color = if (selected) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
+                    if (showItemCounts) {
+                        Text(
+                            text = "%,d".format(count),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                            color = if (selected) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -891,11 +1267,16 @@ private fun GroupHeaderRow(
 @Composable
 private fun MediaTile(
     item: MediaItem,
+    revision: Int = 0,
+    compactMode: Boolean = false,
     isFavourite: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     cornerRadius: androidx.compose.ui.unit.Dp,
     showVideoLength: Boolean,
+    showFavouriteBadge: Boolean = true,
+    showFilenames: Boolean = false,
+    aspectRatio: Float = 1f,
     onBoundsChanged: (Rect) -> Unit,
     onClick: (Rect?) -> Unit,
     onLongClick: () -> Unit
@@ -903,18 +1284,25 @@ private fun MediaTile(
     val context = LocalContext.current
     var tileBounds by remember { mutableStateOf<Rect?>(null) }
 
-    val imageRequest = remember(item.uri, item.isVideo) {
+    val imageRequest = remember(item.uri, item.isVideo, revision, compactMode) {
         ImageRequest.Builder(context)
             .data(item.uri)
-            .size(360)
-            .apply { if (item.isVideo) videoFrameMillis(500) }
+            .size(if (compactMode) 180 else 360)
+            .apply {
+                if (item.isVideo) videoFrameMillis(500)
+                if (revision > 0) {
+                    val key = "${item.uri}_r$revision"
+                    memoryCacheKey(key)
+                    diskCacheKey(key)
+                }
+            }
             .build()
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(1f)
+            .aspectRatio(aspectRatio)
             .clip(RoundedCornerShape(cornerRadius))
             .then(
                 if (isSelected) {
@@ -954,7 +1342,7 @@ private fun MediaTile(
                         imageVector = Icons.Outlined.BrokenImage,
                         contentDescription = stringResource(R.string.media_damaged_title),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(if (compactMode) 18.dp else 28.dp)
                     )
                 }
             }
@@ -965,8 +1353,8 @@ private fun MediaTile(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .size(24.dp)
+                    .padding(if (compactMode) 3.dp else 6.dp)
+                    .size(if (compactMode) 18.dp else 24.dp)
                     .clip(CircleShape)
                     .background(
                         if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.28f)
@@ -978,10 +1366,10 @@ private fun MediaTile(
                     )
             ) {
                 if (isSelected) {
-                    Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(if (compactMode) 11.dp else 14.dp))
                 }
             }
-        } else if (isFavourite) {
+        } else if (isFavourite && showFavouriteBadge && !compactMode) {
             Surface(
                 shape = CircleShape,
                 color = Color.White.copy(alpha = 0.92f),
@@ -1001,12 +1389,34 @@ private fun MediaTile(
             }
         }
 
+        if (showFilenames && !compactMode) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                        )
+                    )
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = item.displayName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
         if (item.isVideo && showVideoLength) {
             Surface(
                 shape = RoundedCornerShape(50),
                 color = Color.Black.copy(alpha = 0.72f),
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
+                    .align(if (showFilenames && !compactMode) Alignment.TopEnd else Alignment.BottomStart)
                     .padding(6.dp)
             ) {
                 Text(
@@ -1155,6 +1565,7 @@ private fun SelectionActionBar(
     onAddToAlbum: () -> Unit,
     onHide: () -> Unit,
     onFavourite: () -> Unit,
+    onCleanMetadata: () -> Unit = {},
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1234,6 +1645,16 @@ private fun SelectionActionBar(
                     modifier = Modifier.weight(1f)
                 )
                 SelectionPillButton(
+                    icon = Icons.Outlined.PrivacyTip,
+                    label = stringResource(R.string.selection_action_clean_meta),
+                    testTag = "selection_clean_meta_button",
+                    onClick = {
+                        showShareMenu = false
+                        onCleanMetadata()
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                SelectionPillButton(
                     icon = Icons.Outlined.DeleteOutline,
                     label = stringResource(R.string.selection_action_delete),
                     testTag = "selection_delete_button",
@@ -1263,16 +1684,18 @@ private fun SelectionPillButton(
             .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 8.dp)
+            .padding(vertical = 6.dp, horizontal = 2.dp)
             .testTag(testTag)
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+        Icon(imageVector = icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
             color = Color.White,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

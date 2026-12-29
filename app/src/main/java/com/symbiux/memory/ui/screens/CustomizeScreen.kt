@@ -57,8 +57,11 @@ import com.symbiux.memory.ui.components.CircularBackHeader
 import com.symbiux.memory.ui.theme.AccentOption
 import com.symbiux.memory.ui.theme.CustomizeSettings
 import com.symbiux.memory.ui.theme.LocalIsDarkTheme
+import com.symbiux.memory.ui.theme.MediaSortOrder
 import com.symbiux.memory.ui.theme.ThemeMode
+import com.symbiux.memory.ui.theme.TileAspect
 import com.symbiux.memory.ui.theme.TileCornerStyle
+import com.symbiux.memory.ui.theme.TileSpacing
 
 // Customize screen matching 09-Customize mockup with a live preview card at the top.
 @Composable
@@ -70,6 +73,15 @@ fun CustomizeScreen(
     onSelectCornerStyle: (TileCornerStyle) -> Unit,
     onToggleShowPlaceNames: (Boolean) -> Unit,
     onToggleShowVideoLength: (Boolean) -> Unit,
+    onToggleAmoledBlack: (Boolean) -> Unit = {},
+    onSelectTileSpacing: (TileSpacing) -> Unit = {},
+    onSelectTileAspect: (TileAspect) -> Unit = {},
+    onSelectSortOrder: (MediaSortOrder) -> Unit = {},
+    onToggleShowFilenames: (Boolean) -> Unit = {},
+    onToggleShowFavouriteBadge: (Boolean) -> Unit = {},
+    onToggleShowItemCounts: (Boolean) -> Unit = {},
+    onSelectSlideshowInterval: (Int) -> Unit = {},
+    onToggleSlideshowLoop: (Boolean) -> Unit = {},
     onReset: () -> Unit,
     onBack: () -> Unit,
     onShowMessage: (text: String) -> Unit,
@@ -218,7 +230,7 @@ fun CustomizeScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     PillSegmentedSelector(
-                        options = listOf(2 to "2", 3 to "3", 4 to "4", 5 to "5"),
+                        options = listOf(2 to "2", 3 to "3", 4 to "4", 5 to "5", 7 to "7"),
                         selected = settings.photosPerRow,
                         onSelect = onSelectPhotosPerRow,
                         tagPrefix = "columns_option_"
@@ -243,9 +255,66 @@ fun CustomizeScreen(
                 }
             }
 
-            // Switches
+            // Tile spacing (Tight / Normal / Airy)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.customize_tile_spacing),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    PillSegmentedSelector(
+                        options = TileSpacing.entries.map { it to it.label },
+                        selected = settings.tileSpacing,
+                        onSelect = onSelectTileSpacing,
+                        tagPrefix = "spacing_option_"
+                    ) { it.storageKey }
+                }
+            }
+
+            // Tile shape (Square / Portrait)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.customize_tile_aspect),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    PillSegmentedSelector(
+                        options = TileAspect.entries.map { it to it.label },
+                        selected = settings.tileAspect,
+                        onSelect = onSelectTileAspect,
+                        tagPrefix = "aspect_option_"
+                    ) { it.storageKey }
+                }
+            }
+
+            // Sort order synced across Photos and Albums
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.customize_sort_order),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    PillSegmentedSelector(
+                        options = MediaSortOrder.entries.map { it to it.label },
+                        selected = settings.sortOrder,
+                        onSelect = onSelectSortOrder,
+                        tagPrefix = "sort_option_"
+                    ) { it.storageKey }
+                }
+            }
+
+            // Theme & badge switches
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    CustomizeSwitchRow(
+                        title = stringResource(R.string.customize_amoled_black),
+                        checked = settings.amoledBlack,
+                        onCheckedChange = onToggleAmoledBlack,
+                        testTag = "switch_amoled_black"
+                    )
                     CustomizeSwitchRow(
                         title = stringResource(R.string.customize_show_places),
                         checked = settings.showPlaceNames,
@@ -257,6 +326,47 @@ fun CustomizeScreen(
                         checked = settings.showVideoLength,
                         onCheckedChange = onToggleShowVideoLength,
                         testTag = "switch_show_video_length"
+                    )
+                    CustomizeSwitchRow(
+                        title = stringResource(R.string.customize_show_filenames),
+                        checked = settings.showFilenames,
+                        onCheckedChange = onToggleShowFilenames,
+                        testTag = "switch_show_filenames"
+                    )
+                    CustomizeSwitchRow(
+                        title = stringResource(R.string.customize_show_favourite_badge),
+                        checked = settings.showFavouriteBadge,
+                        onCheckedChange = onToggleShowFavouriteBadge,
+                        testTag = "switch_show_favourite_badge"
+                    )
+                    CustomizeSwitchRow(
+                        title = stringResource(R.string.customize_show_item_counts),
+                        checked = settings.showItemCounts,
+                        onCheckedChange = onToggleShowItemCounts,
+                        testTag = "switch_show_item_counts"
+                    )
+                }
+            }
+
+            // Slideshow preferences
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = stringResource(R.string.customize_slideshow_heading),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    PillSegmentedSelector(
+                        options = listOf(3 to "3s", 5 to "5s", 10 to "10s"),
+                        selected = settings.slideshowIntervalSec,
+                        onSelect = onSelectSlideshowInterval,
+                        tagPrefix = "slideshow_interval_"
+                    ) { it.toString() }
+                    CustomizeSwitchRow(
+                        title = stringResource(R.string.customize_slideshow_loop),
+                        checked = settings.slideshowLoop,
+                        onCheckedChange = onToggleSlideshowLoop,
+                        testTag = "switch_slideshow_loop"
                     )
                 }
             }

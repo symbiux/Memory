@@ -53,7 +53,9 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.symbiux.memory.data.share.QrCodeHelper
 import com.symbiux.memory.data.share.SharePairingSession
+import com.symbiux.memory.data.share.ShareReceiveFolder
 import com.symbiux.memory.ui.components.CircularBackHeader
+import com.symbiux.memory.ui.components.ShareSaveFolderCard
 import com.symbiux.memory.ui.theme.FloatingPillDark
 import com.symbiux.memory.ui.theme.FloatingPillLight
 import com.symbiux.memory.ui.theme.LocalIsDarkTheme
@@ -68,7 +70,9 @@ fun ReceiveScreen(
     onRequestNearbyPermissions: () -> Unit,
     onRefreshSession: () -> Unit,
     onSeeTransfer: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    shareSaveFolder: String = ShareReceiveFolder.DEFAULT_KEY,
+    onShareSaveFolderChange: (String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -241,6 +245,12 @@ fun ReceiveScreen(
                     )
                 }
             }
+
+            ShareSaveFolderCard(
+                selectedFolderKey = shareSaveFolder,
+                onSelectFolder = onShareSaveFolderChange,
+                testTag = "receive_save_folder_card"
+            )
         }
 
         // Bottom dark pill button matching mockup 24-Secure-pairing.

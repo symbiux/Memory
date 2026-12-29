@@ -19,7 +19,8 @@ data class MediaItem(
     val height: Int,
     val durationMillis: Long,
     val folderName: String,
-    val relativePath: String = ""
+    val relativePath: String = "",
+    val volumeName: String = ""
 )
 
 // Filter chips shown at the top of the Photos screen.

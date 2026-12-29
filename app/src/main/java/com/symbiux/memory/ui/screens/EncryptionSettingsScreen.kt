@@ -30,8 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -144,25 +142,35 @@ fun EncryptionSettingsScreen(
                 }
             }
 
-            // Encrypt new items switch card.
+            // Vault-only policy card — makes clear no regular gallery photos are encrypted.
             item {
                 Surface(
                     shape = RoundedCornerShape(26.dp),
                     color = MaterialTheme.colorScheme.surface,
                     shadowElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("encryption_vault_only_card")
                 ) {
-                    EncryptionSwitchRow(
-                        title = stringResource(R.string.encryption_new_items_title),
-                        subtitle = stringResource(R.string.encryption_new_items_sub),
-                        checked = settings.autoEncryptNewItems,
-                        onCheckedChange = onToggleAutoEncrypt,
-                        testTag = "encryption_new_items_switch"
-                    )
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.encryption_vault_only_title),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.encryption_vault_only_body),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
-            // Folders to encrypt card.
+            // Read-only folder status card confirming regular folders stay unencrypted.
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -177,36 +185,45 @@ fun EncryptionSettingsScreen(
                         shadowElevation = 1.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        val otherCount = (totalCount - encryptedCount - cameraCount - whatsappCount - downloadsCount).coerceAtLeast(0)
                         Column {
-                            EncryptionSwitchRow(
+                            FolderStatusRow(
                                 title = stringResource(R.string.albums_camera),
                                 subtitle = "%,d items".format(cameraCount),
-                                checked = settings.encryptCamera,
-                                onCheckedChange = onToggleCamera,
-                                testTag = "encryption_folder_camera_switch"
+                                badge = stringResource(R.string.encryption_folder_unencrypted),
+                                testTag = "encryption_folder_camera_status"
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
-                            EncryptionSwitchRow(
+                            FolderStatusRow(
                                 title = stringResource(R.string.albums_whatsapp),
                                 subtitle = "%,d items".format(whatsappCount),
-                                checked = settings.encryptWhatsApp,
-                                onCheckedChange = onToggleWhatsApp,
-                                testTag = "encryption_folder_whatsapp_switch"
+                                badge = stringResource(R.string.encryption_folder_unencrypted),
+                                testTag = "encryption_folder_whatsapp_status"
                             )
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
-                            EncryptionSwitchRow(
+                            FolderStatusRow(
                                 title = stringResource(R.string.albums_downloads),
                                 subtitle = "%,d items".format(downloadsCount),
-                                checked = settings.encryptDownloads,
-                                onCheckedChange = onToggleDownloads,
-                                testTag = "encryption_folder_downloads_switch"
+                                badge = stringResource(R.string.encryption_folder_unencrypted),
+                                testTag = "encryption_folder_downloads_status"
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                            FolderStatusRow(
+                                title = stringResource(R.string.encryption_other_folders),
+                                subtitle = if (otherCount > 0) {
+                                    "%,d items".format(otherCount)
+                                } else {
+                                    stringResource(R.string.encryption_other_folders_sub)
+                                },
+                                badge = stringResource(R.string.encryption_folder_unencrypted),
+                                testTag = "encryption_folder_other_status"
                             )
                         }
                     }
                 }
             }
 
-            // Remove unencrypted originals segmented pill matching 11-Automatic-encryption.
+            // Remove unencrypted originals segmented pill.
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
@@ -263,20 +280,19 @@ fun EncryptionSettingsScreen(
 }
 
 @Composable
-private fun EncryptionSwitchRow(
+private fun FolderStatusRow(
     title: String,
     subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    badge: String,
     testTag: String
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 68.dp)
-            .clickable { onCheckedChange(!checked) }
+            .heightIn(min = 64.dp)
             .padding(horizontal = 20.dp, vertical = 12.dp)
+            .testTag(testTag)
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -291,14 +307,16 @@ private fun EncryptionSwitchRow(
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = MaterialTheme.colorScheme.primary
-            ),
-            modifier = Modifier.testTag(testTag)
-        )
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceVariant
+        ) {
+            Text(
+                text = badge,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
     }
 }

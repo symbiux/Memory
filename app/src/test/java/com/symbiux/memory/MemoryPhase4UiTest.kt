@@ -20,6 +20,7 @@ import com.symbiux.memory.ui.theme.MemoryTheme
 import com.symbiux.memory.ui.theme.ThemeMode
 import com.symbiux.memory.data.vault.VaultEncryptProgress
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -214,11 +215,11 @@ class MemoryPhase4UiTest {
             swipeDown(startY = top + 120f, endY = top + 900f, durationMillis = 300L)
         }
         composeRule.waitForIdle()
-        assertTrue(vaultOpened)
+        assertFalse(vaultOpened)
     }
 
     @Test
-    fun `gallery pull down opens vault from top of grid`() {
+    fun `gallery pull down from upper half does not open vault`() {
         var vaultOpened = false
         composeRule.setContent {
             MemoryTheme(themeMode = ThemeMode.LIGHT) {
@@ -254,6 +255,6 @@ class MemoryPhase4UiTest {
             swipeDown(startY = top + 80f, endY = top + 900f, durationMillis = 300L)
         }
         composeRule.waitForIdle()
-        assertTrue(vaultOpened)
+        assertFalse(vaultOpened)
     }
 }

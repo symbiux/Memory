@@ -160,7 +160,8 @@
     <string name="perm_allow_button">Allow photo access</string>
     <string name="perm_open_settings">Open phone settings</string>
     <string name="perm_partial_banner">Showing selected photos only</string>
-    <string name="perm_manage_button">Allow more</string>
+    <string name="perm_partial_banner_detail">Other photos and albums are hidden until you allow all photos.</string>
+    <string name="perm_manage_button">Allow all photos</string>
 
     <!-- Gallery filters & search -->
     <string name="filter_all">All</string>
@@ -190,6 +191,12 @@
     <string name="albums_large_videos">Large videos</string>
     <string name="albums_places">Places</string>
     <string name="albums_cities_count">%1$d cities</string>
+    <string name="albums_device_folders">Device folders</string>
+    <string name="albums_sd_badge">SD</string>
+    <string name="grid_density_columns">%1$d columns</string>
+    <string name="grid_density_month">Month view</string>
+    <string name="grid_month_unknown">Unknown date</string>
+    <string name="grid_items_count">%1$d items</string>
     <string name="album_new_title">New album</string>
     <string name="album_rename_title">Rename album</string>
     <string name="album_name_hint">Album name</string>
@@ -257,7 +264,22 @@
     <string name="details_dimensions">Resolution</string>
     <string name="details_duration">Duration</string>
     <string name="details_folder">Folder</string>
+    <string name="details_location">Location</string>
+    <string name="details_camera">Camera</string>
+    <string name="details_camera_settings">Shot info</string>
     <string name="details_unknown">Unknown</string>
+    <string name="rotate_saved_msg">Rotated %1$d° (no quality loss)</string>
+    <string name="rotate_undone_msg">Rotation undone</string>
+    <string name="rotate_failed_msg">Could not save rotation to this file.</string>
+    <string name="rotate_permission_denied">Permission needed to save rotation to this photo.</string>
+    <string name="rotate_copy_title">Save rotated copy?</string>
+    <string name="rotate_copy_body">This file format cannot be rotated without losing quality in place. Would you like to save a rotated copy instead? The original will stay unchanged.</string>
+    <string name="rotate_copy_confirm">Save copy</string>
+    <string name="rotate_copy_saved_msg">Saved rotated copy: %1$s</string>
+    <string name="rotate_copy_failed_msg">Could not save a rotated copy.</string>
+    <string name="rotate_unsupported_gif">Animated GIFs cannot be rotated in place.</string>
+    <string name="rotate_unsupported_video">Videos cannot be rotated in place.</string>
+    <string name="rotate_angle_pill">%1$d°</string>
     <string name="cd_play_video">Play video</string>
     <string name="cd_pause_video">Pause video</string>
     <string name="cd_mute_video">Mute video</string>
@@ -407,15 +429,20 @@
     <string name="vault_biometric_title">Unlock Vault</string>
     <string name="vault_biometric_subtitle">Verify to open your private Vault</string>
 
-    <!-- Automatic Encryption Settings (11-Automatic-encryption) -->
+    <!-- Vault-only Encryption Settings -->
     <string name="encryption_title">Encryption</string>
     <string name="encryption_row_title">Encryption</string>
-    <string name="encryption_row_subtitle">Automatic folder lock &amp; Vault backup safety</string>
-    <string name="encryption_count_sub">of %1$d photos and videos encrypted</string>
-    <string name="encryption_charging_note">Large videos continue while charging</string>
+    <string name="encryption_row_subtitle">Vault-only encryption &amp; backup safety</string>
+    <string name="encryption_count_sub">Vault items encrypted (out of %1$d total)</string>
+    <string name="encryption_charging_note">Regular gallery folders are never encrypted.</string>
+    <string name="encryption_vault_only_title">Vault-only encryption</string>
+    <string name="encryption_vault_only_body">Only photos and videos you move into your Vault are encrypted with AES-256-GCM. Camera, WhatsApp, Downloads, and all other folders stay unencrypted on your phone.</string>
+    <string name="encryption_folders_heading">Gallery folders (not encrypted)</string>
+    <string name="encryption_folder_unencrypted">Unencrypted</string>
+    <string name="encryption_other_folders">All other folders</string>
+    <string name="encryption_other_folders_sub">Always shown unencrypted</string>
     <string name="encryption_new_items_title">Encrypt new items</string>
-    <string name="encryption_new_items_sub">As soon as Android allows</string>
-    <string name="encryption_folders_heading">Folders to encrypt</string>
+    <string name="encryption_new_items_sub">Off — only Vault items are encrypted</string>
     <string name="encryption_remove_heading">Remove unencrypted originals</string>
     <string name="encryption_remove_after_backup">After backup</string>
     <string name="encryption_remove_never">Never</string>
@@ -611,4 +638,64 @@
     <string name="vault_independent_note">Vault Lock uses its own PIN, Keystore key, and fingerprint setting—completely separate from App Lock. No biometric data is ever stored.</string>
     <string name="vault_use_fingerprint">Use fingerprint</string>
     <string name="viewer_file_unavailable">This file was moved or deleted from your device.</string>
+
+    <!-- Direct permissions, Metadata removal, Albums selection, Editor zoom, Slideshow & Customization -->
+    <string name="perms_tap_to_allow_hint">Tap any permission below to open Android\'s allow dialog directly.</string>
+    <string name="perms_already_allowed_msg">Already allowed</string>
+    <string name="perms_denied_settings_msg">Allow in phone settings if the prompt did not appear.</string>
+
+    <string name="metadata_remove_title">Remove metadata</string>
+    <string name="metadata_remove_subtitle">Strip hidden details before sharing</string>
+    <string name="metadata_cat_gps">GPS location</string>
+    <string name="metadata_cat_camera">Camera &amp; lens</string>
+    <string name="metadata_cat_date">Date &amp; time tags</string>
+    <string name="metadata_cat_software">Software &amp; device</string>
+    <string name="metadata_none_found">No sensitive EXIF metadata found in this photo.</string>
+    <string name="metadata_save_clean_copy">Save clean copy</string>
+    <string name="metadata_save_clean_copy_sub">New file without metadata · original kept</string>
+    <string name="metadata_overwrite_original">Remove from original</string>
+    <string name="metadata_overwrite_original_sub">Strips tags in place (JPEG lossless)</string>
+    <string name="metadata_clean_copy_saved">Saved clean copy: %1$s</string>
+    <string name="metadata_overwritten_msg">Metadata removed from original</string>
+    <string name="metadata_bulk_done_msg">Cleaned metadata for %1$d photos</string>
+    <string name="metadata_unsupported_msg">Metadata removal works on static photos only.</string>
+    <string name="metadata_failed_msg">Could not remove metadata from this file.</string>
+    <string name="selection_action_clean_meta">Clean</string>
+
+    <string name="albums_delete_selected_title">Delete %1$d albums?</string>
+    <string name="albums_delete_selected_body">Only the selected album entries will be removed. Your photos and videos stay safe on your phone.</string>
+    <string name="albums_deleted_bulk_msg">%1$d albums deleted (photos kept)</string>
+    <string name="albums_selection_share">Share</string>
+    <string name="albums_selection_delete">Delete</string>
+
+    <string name="editor_reset_zoom">%1$s · Reset</string>
+
+    <string name="customize_amoled_black">AMOLED pure black</string>
+    <string name="customize_tile_spacing">Tile spacing</string>
+    <string name="customize_tile_aspect">Tile shape</string>
+    <string name="customize_sort_order">Sort order</string>
+    <string name="customize_show_filenames">Show filenames in grid</string>
+    <string name="customize_show_favourite_badge">Show favourite heart badge</string>
+    <string name="customize_show_item_counts">Show item count badges</string>
+    <string name="customize_slideshow_heading">Slideshow</string>
+    <string name="customize_slideshow_interval">Slide interval</string>
+    <string name="customize_slideshow_loop">Loop slideshow</string>
+
+    <string name="slideshow_start">Slideshow</string>
+    <string name="slideshow_stop">Stop slideshow</string>
+    <string name="cd_slideshow">Start slideshow</string>
+    <string name="album_remove_out_short">Remove</string>
+
+    <!-- Share receive folder, Vault recovery code share, Vault 1s pull indicator -->
+    <string name="share_save_folder_title">Save received to: %1$s</string>
+    <string name="share_save_folder_sheet_title">Choose receive folder</string>
+    <string name="share_save_folder_sheet_sub">Incoming photos and videos from Share are saved here.</string>
+    <string name="share_save_folder_custom_title">Or create a custom folder</string>
+    <string name="share_save_folder_custom_hint">Example: Trips 2026</string>
+    <string name="share_save_folder_use_custom">Use folder</string>
+    <string name="vault_recovery_share_cta">Share code</string>
+    <string name="vault_recovery_share_chooser">Share Vault recovery code</string>
+    <string name="vault_recovery_share_text">Memory Vault recovery code: %1$s</string>
+    <string name="vault_pull_hold_1s">Hold 1 sec to open Vault</string>
+    <string name="vault_pull_opening">Opening Vault…</string>
 </resources>

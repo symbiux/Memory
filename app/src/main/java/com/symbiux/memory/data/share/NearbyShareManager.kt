@@ -111,6 +111,15 @@ class NearbyShareManager(private val context: Context) {
     private var pendingPayloadQueue = ArrayDeque<Payload>()
     private val tempDir = File(context.cacheDir, "share_tmp")
 
+    @Volatile
+    private var receiveFolderKey: String = ShareReceiveFolder.DEFAULT_KEY
+
+    fun setReceiveFolder(folderKey: String) {
+        receiveFolderKey = ShareReceiveFolder.normalize(folderKey)
+    }
+
+    fun getReceiveFolder(): String = receiveFolderKey
+
     fun requiredPermissions(): Array<String> = requiredNearbyPermissions()
 
     fun hasPermissions(): Boolean = requiredNearbyPermissions().all { perm ->
@@ -475,7 +484,7 @@ class NearbyShareManager(private val context: Context) {
         } else {
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         }
-        val relFolder = if (meta.isVideo) "${Environment.DIRECTORY_MOVIES}/Memory" else "${Environment.DIRECTORY_PICTURES}/Memory"
+        val relFolder = ShareReceiveFolder.resolveRelativePath(receiveFolderKey, isVideo = meta.isVideo)
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, meta.displayName.ifBlank { "Memory_${System.currentTimeMillis()}" })
             put(MediaStore.MediaColumns.MIME_TYPE, meta.mimeType.ifBlank { if (meta.isVideo) "video/mp4" else "image/jpeg" })

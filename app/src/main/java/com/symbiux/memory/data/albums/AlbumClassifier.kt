@@ -21,9 +21,69 @@ data class AutoAlbumSummary(
     val cityCount: Int = 0
 )
 
+// Every folder discovered on internal storage or SD card with its cover and exact count.
+data class FolderSummary(
+    val folderKey: String,
+    val displayName: String,
+    val relativePath: String,
+    val volumeName: String,
+    val items: List<MediaItem>,
+    val isExternalVolume: Boolean = false
+) {
+    val itemCount: Int get() = items.size
+    val coverItem: MediaItem? get() = items.firstOrNull()
+}
+
 object AlbumClassifier {
     // Videos at or above 50 MB appear in "Large videos".
     const val LARGE_VIDEO_MIN_BYTES = 50L * 1024L * 1024L
+
+    fun buildDeviceFolders(items: List<MediaItem>): List<FolderSummary> {
+        if (items.isEmpty()) return emptyList()
+        val grouped = LinkedHashMap<String, MutableList<MediaItem>>()
+        items.forEach { item ->
+            val vol = item.volumeName.ifBlank { "external_primary" }.lowercase(Locale.US)
+            val rel = item.relativePath.trimEnd('/')
+            val name = item.folderName.ifBlank { rel.substringAfterLast('/').ifEmpty { "Device" } }
+            val key = "$vol|$rel|$name".lowercase(Locale.US)
+            grouped.getOrPut(key) { mutableListOf() }.add(item)
+        }
+        val duplicateNames = grouped.values
+            .map { list ->
+                val sample = list.first()
+                sample.folderName.ifBlank { "Device" }.lowercase(Locale.US)
+            }
+            .groupingBy { it }
+            .eachCount()
+
+        return grouped.entries.map { (key, folderItems) ->
+            val sample = folderItems.first()
+            val rawName = sample.folderName.ifBlank { "Device" }
+            val vol = sample.volumeName.ifBlank { "external_primary" }
+            val isSdOrExternal = !vol.equals("external_primary", ignoreCase = true) &&
+                !vol.equals("external", ignoreCase = true)
+            val needsQualifier = (duplicateNames[rawName.lowercase(Locale.US)] ?: 0) > 1
+            val display = when {
+                needsQualifier && isSdOrExternal -> "$rawName (SD)"
+                needsQualifier && sample.relativePath.isNotBlank() ->
+                    "$rawName (${sample.relativePath.substringBefore('/', rawName)})"
+                else -> rawName
+            }
+            FolderSummary(
+                folderKey = key,
+                displayName = display,
+                relativePath = sample.relativePath.trimEnd('/'),
+                volumeName = vol,
+                items = folderItems.sortedWith(
+                    compareByDescending<MediaItem> { it.dateMillis }.thenByDescending { it.id }
+                ),
+                isExternalVolume = isSdOrExternal
+            )
+        }.sortedWith(
+            compareByDescending<FolderSummary> { it.itemCount }
+                .thenBy { it.displayName.lowercase(Locale.getDefault()) }
+        )
+    }
 
     fun classifyAutoAlbums(
         items: List<MediaItem>,

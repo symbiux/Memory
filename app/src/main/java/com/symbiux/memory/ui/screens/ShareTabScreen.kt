@@ -59,7 +59,9 @@ import com.example.R
 import com.symbiux.memory.data.media.MediaItem
 import com.symbiux.memory.data.media.formatFileSize
 import com.symbiux.memory.data.share.NearbyPhone
+import com.symbiux.memory.data.share.ShareReceiveFolder
 import com.symbiux.memory.ui.components.CircularIconButton
+import com.symbiux.memory.ui.components.ShareSaveFolderCard
 
 // Share tab matching mockup 04-Share-to-a-phone in both Light and Dark themes.
 @Composable
@@ -75,7 +77,9 @@ fun ShareTabScreen(
     onReceiveOnThisPhone: () -> Unit,
     onShareOtherApps: () -> Unit,
     onOpenShareApp: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    shareSaveFolder: String = ShareReceiveFolder.DEFAULT_KEY,
+    onShareSaveFolderChange: (String) -> Unit = {}
 ) {
     val totalBytes = remember(shareQueue) { shareQueue.sumOf { it.sizeBytes.coerceAtLeast(0L) } }
 
@@ -392,6 +396,12 @@ fun ShareTabScreen(
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                     }
+
+                    ShareSaveFolderCard(
+                        selectedFolderKey = shareSaveFolder,
+                        onSelectFolder = onShareSaveFolderChange,
+                        testTag = "share_save_folder_card"
+                    )
 
                     // Entry to Share the app (26-Share-the-app)
                     Surface(

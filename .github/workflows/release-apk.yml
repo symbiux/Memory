@@ -1,4 +1,4 @@
-name: "Build & Release APK"
+name: Build & Release APK
 
 on:
   push:
@@ -73,13 +73,29 @@ jobs:
           mkdir -p dist
 
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            trap 'rm -f my-upload-key.jks' EXIT
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
             export KEYSTORE_PATH="${PWD}/my-upload-key.jks"
+            EXISTING_ALIAS=$(keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" \
+              | grep 'PrivateKeyEntry' | head -n 1 | cut -d',' -f1 | xargs || true)
+            if [ -z "$EXISTING_ALIAS" ]; then
+              echo "::error::No PrivateKeyEntry found in RELEASE_KEYSTORE_BASE64. Check STORE_PASSWORD and keystore file."
+              exit 1
+            fi
+            if [ "$EXISTING_ALIAS" != "upload" ]; then
+              echo "Normalizing temporary keystore copy alias '${EXISTING_ALIAS}' to 'upload'..."
+              keytool -changealias \
+                -keystore "$KEYSTORE_PATH" \
+                -storepass "$STORE_PASSWORD" \
+                -alias "$EXISTING_ALIAS" \
+                -keypass "$KEY_PASSWORD" \
+                -destalias upload
+            fi
+            keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias upload >/dev/null
             ./gradlew :app:assembleRelease :app:verifyReleaseNoInternet --no-parallel --console=plain
             cp app/build/outputs/apk/release/app-release.apk "dist/Memory-${TAG}-release.apk"
             echo "apk_path=dist/Memory-${TAG}-release.apk" >> "$GITHUB_OUTPUT"
             echo "apk_type=release" >> "$GITHUB_OUTPUT"
-            rm -f my-upload-key.jks
           else
             ./gradlew :app:assembleDebug :app:verifyDebugNoInternet --no-parallel --console=plain
             cp app/build/outputs/apk/debug/app-debug.apk "dist/Memory-${TAG}-debug.apk"

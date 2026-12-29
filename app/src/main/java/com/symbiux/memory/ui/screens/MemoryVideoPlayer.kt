@@ -3,8 +3,8 @@ package com.symbiux.memory.ui.screens
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.net.Uri
-import android.view.ViewGroup
-import android.widget.FrameLayout
+import android.view.LayoutInflater
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,22 +53,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem as Media3Item
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.request.videoFrameMillis
 import com.example.R
 import com.symbiux.memory.data.media.formatDuration
 import kotlinx.coroutines.delay
 
-// Local video player powered by Media3 ExoPlayer.
-// Supports play/pause, seeking, mute, screen rotation, long videos, and damaged-file fallback.
+// Local video player powered by Media3 ExoPlayer with strict single-decoder lifecycle.
+// Offscreen pager pages show a fast cached poster frame instead of holding hardware codecs,
+// eliminating playback stalls when swiping rapidly across videos.
 @Composable
 fun MemoryVideoPlayer(
     uri: Uri,
@@ -77,57 +86,119 @@ fun MemoryVideoPlayer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var isPlaying by remember { mutableStateOf(false) }
-    var isMuted by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var isPlaying by remember(uri) { mutableStateOf(false) }
+    var isBuffering by remember(uri) { mutableStateOf(false) }
+    var isMuted by remember(uri) { mutableStateOf(false) }
     var isLandscape by remember { mutableStateOf(false) }
-    var hasError by remember { mutableStateOf(false) }
-    var positionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(0L) }
+    var hasError by remember(uri, isActivePage) { mutableStateOf(false) }
+    var hasRenderedFirstFrame by remember(uri, isActivePage) { mutableStateOf(false) }
+    var positionMs by remember(uri) { mutableLongStateOf(0L) }
+    var durationMs by remember(uri) { mutableLongStateOf(0L) }
     var isScrubbing by remember { mutableStateOf(false) }
 
+    // Offscreen pages render only a lightweight Coil video frame poster — zero decoder allocation!
+    if (!isActivePage) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onToggleControls
+                )
+        ) {
+            AsyncImage(
+                model = remember(uri) {
+                    ImageRequest.Builder(context)
+                        .data(uri)
+                        .videoFrameMillis(500L)
+                        .build()
+                },
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = stringResource(R.string.cd_play_video),
+                    tint = Color.White,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
+        return
+    }
+
+    // Create ExoPlayer strictly for the currently visible page so only ONE hardware decoder is ever held.
     val exoPlayer = remember(uri) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(Media3Item.fromUri(uri))
+            playWhenReady = true
             prepare()
-            playWhenReady = isActivePage
         }
     }
 
-    // Pause automatically when the user swipes to another page inside the viewer.
-    LaunchedEffect(isActivePage) {
-        exoPlayer.playWhenReady = isActivePage
-        if (!isActivePage) exoPlayer.pause()
-    }
-
-    // Listen for player state changes and playback errors (damaged videos).
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(exoPlayer, lifecycleOwner) {
+        val window = (context as? Activity)?.window
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                if (playing) {
+                    window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                     hasError = false
                 }
             }
 
+            override fun onRenderedFirstFrame() {
+                hasRenderedFirstFrame = true
+                hasError = false
+                isBuffering = false
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 hasError = true
                 isPlaying = false
+                isBuffering = false
+            }
+        }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> exoPlayer.pause()
+                else -> Unit
             }
         }
         exoPlayer.addListener(listener)
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
-            // Restore normal phone rotation when leaving the player.
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             (context as? Activity)?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
-    // Update seek position while playing.
+    // Update seek position smoothly while playing.
     LaunchedEffect(exoPlayer, isPlaying, isScrubbing) {
         while (true) {
             if (!isScrubbing) {
@@ -135,7 +206,7 @@ fun MemoryVideoPlayer(
                 val dur = exoPlayer.duration
                 if (dur > 0L) durationMs = dur
             }
-            delay(if (isPlaying) 250L else 500L)
+            delay(if (isPlaying) 120L else 400L)
         }
     }
 
@@ -172,22 +243,45 @@ fun MemoryVideoPlayer(
             return@Box
         }
 
+        // Poster frame displayed beneath TextureView until first decoded video frame paints.
+        if (!hasRenderedFirstFrame) {
+            AsyncImage(
+                model = remember(uri) {
+                    ImageRequest.Builder(context)
+                        .data(uri)
+                        .videoFrameMillis(500L)
+                        .build()
+                },
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                (LayoutInflater.from(ctx).inflate(R.layout.view_memory_player, null, false) as PlayerView).apply {
                     player = exoPlayer
                     useController = false
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
                 }
             },
             update = { view ->
-                view.player = exoPlayer
+                if (view.player !== exoPlayer) {
+                    view.player = exoPlayer
+                }
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        if (isBuffering && !isPlaying) {
+            CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 3.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(40.dp)
+            )
+        }
 
         // Centered Play / Pause button.
         AnimatedVisibility(

@@ -15,6 +15,7 @@ import com.symbiux.memory.data.albums.AlbumClassifier
 import com.symbiux.memory.data.albums.AutoAlbumSummary
 import com.symbiux.memory.data.albums.EventStoriesGenerator
 import com.symbiux.memory.data.albums.EventStory
+import com.symbiux.memory.data.albums.FolderSummary
 import com.symbiux.memory.data.backup.BackupResult
 import com.symbiux.memory.data.backup.EncryptedBackupManager
 import com.symbiux.memory.data.backup.RestoreResult
@@ -42,6 +43,7 @@ import com.symbiux.memory.data.security.AppLockKeyManager
 import com.symbiux.memory.data.share.NearbyPhone
 import com.symbiux.memory.data.share.NearbyShareManager
 import com.symbiux.memory.data.share.SharePairingSession
+import com.symbiux.memory.data.share.ShareReceiveFolder
 import com.symbiux.memory.data.share.TransferState
 import com.symbiux.memory.data.trash.PrepareTrashResult
 import com.symbiux.memory.data.trash.TrashManager
@@ -52,8 +54,12 @@ import com.symbiux.memory.data.vault.VaultManager
 import java.io.File
 import com.symbiux.memory.ui.theme.AccentOption
 import com.symbiux.memory.ui.theme.CustomizeSettings
+import com.symbiux.memory.ui.theme.GridDensity
+import com.symbiux.memory.ui.theme.MediaSortOrder
 import com.symbiux.memory.ui.theme.ThemeMode
+import com.symbiux.memory.ui.theme.TileAspect
 import com.symbiux.memory.ui.theme.TileCornerStyle
+import com.symbiux.memory.ui.theme.TileSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -250,6 +256,9 @@ class MemoryViewModel(
     private val _selectedIds = MutableStateFlow<Set<Long>>(emptySet())
     val selectedIds: StateFlow<Set<Long>> = _selectedIds.asStateFlow()
 
+    private val _selectedAlbumIds = MutableStateFlow<Set<Long>>(emptySet())
+    val selectedAlbumIds: StateFlow<Set<Long>> = _selectedAlbumIds.asStateFlow()
+
     // Phase 3 offline Share queue and Nearby Connections flows.
     val shareManager: NearbyShareManager = container.nearbyShareManager
     private val _shareQueue = MutableStateFlow<List<MediaItem>>(emptyList())
@@ -258,6 +267,9 @@ class MemoryViewModel(
     val isDiscoveringPhones: StateFlow<Boolean> = shareManager.isDiscovering
     val activeReceiveSession: StateFlow<SharePairingSession?> = shareManager.activeReceiveSession
     val transferState: StateFlow<TransferState> = shareManager.transferState
+    val shareSaveFolder: StateFlow<String> = activeRepository
+        .flatMapLatest { repo -> repo?.shareSaveFolder ?: flowOf(ShareReceiveFolder.DEFAULT_KEY) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ShareReceiveFolder.DEFAULT_KEY)
 
     private val _isLoadingMedia = MutableStateFlow(false)
     val isLoadingMedia: StateFlow<Boolean> = _isLoadingMedia.asStateFlow()
@@ -268,16 +280,23 @@ class MemoryViewModel(
     private val _hasMorePages = MutableStateFlow(false)
     val hasMorePages: StateFlow<Boolean> = _hasMorePages.asStateFlow()
 
-    // Live filtered list matching active chip (All/Photos/Videos/Favourites) and search query,
-    // strictly sorted with the canonical comparator so grids and viewer stay 1:1 aligned.
+    // Exact SQLite cursor row offset so skipped/deduped rows never halt pagination early.
+    private var rawLoadedOffset: Int = 0
+
+    // Incremented whenever a file is rotated in place so Coil invalidates/reloads fresh orientation.
+    private val _mediaRevision = MutableStateFlow<Map<Long, Int>>(emptyMap())
+    val mediaRevision: StateFlow<Map<Long, Int>> = _mediaRevision.asStateFlow()
+
+    // Live filtered list matching active chip (All/Photos/Videos/Favourites), search query, and sort order.
     val visibleItems: StateFlow<List<MediaItem>> = combine(
         _allLoadedItems,
         favouriteIds,
         _activeFilter,
-        _searchQuery
-    ) { items, favs, filter, query ->
+        _searchQuery,
+        customizeSettings
+    ) { items, favs, filter, query, settings ->
         val trimmed = query.trim()
-        MediaDateGrouper.sortCanonical(
+        MediaDateGrouper.sortItems(
             items.filter { item ->
                 val matchesFilter = when (filter) {
                     MediaFilter.ALL -> true
@@ -287,7 +306,8 @@ class MemoryViewModel(
                 }
                 val matchesSearch = trimmed.isEmpty() || item.displayName.contains(trimmed, ignoreCase = true)
                 matchesFilter && matchesSearch
-            }
+            },
+            settings.sortOrder
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -297,6 +317,14 @@ class MemoryViewModel(
         placeNames
     ) { items, places ->
         AlbumClassifier.classifyAutoAlbums(MediaDateGrouper.sortCanonical(items), places)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Every device folder on internal storage and SD card with exact per-folder counts.
+    val deviceFolders: StateFlow<List<FolderSummary>> = combine(
+        _allLoadedItems,
+        _mediaCounts
+    ) { items, _ ->
+        AlbumClassifier.buildDeviceFolders(items)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Map of custom album ID -> resolved MediaItem objects sorted canonically.
@@ -374,6 +402,11 @@ class MemoryViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            shareSaveFolder.collect { folder ->
+                shareManager.setReceiveFolder(folder)
+            }
+        }
         refreshMediaAccess()
     }
 
@@ -393,7 +426,7 @@ class MemoryViewModel(
             _selectedIds.value = emptySet()
         } else {
             startMediaObserver()
-            if (previous == MediaAccessState.DENIED || _allLoadedItems.value.isEmpty() || current == MediaAccessState.PARTIAL) {
+            if (previous != current || _allLoadedItems.value.isEmpty() || current == MediaAccessState.PARTIAL) {
                 reloadMedia()
             }
         }
@@ -404,38 +437,72 @@ class MemoryViewModel(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _isLoadingMedia.value = true
+            rawLoadedOffset = 0
+            // Page 0 performs one fresh multi-volume Images + Video scan and populates exact counts.
+            val pageResult = mediaReader.loadPageResult(offset = 0, limit = MediaStoreReader.PAGE_SIZE)
             val counts = mediaReader.countMedia()
             _mediaCounts.value = counts
-            val firstPage = MediaDateGrouper.sortCanonical(
-                mediaReader.loadPage(offset = 0, limit = MediaStoreReader.PAGE_SIZE)
-            )
-            _allLoadedItems.value = firstPage
-            _hasMorePages.value = firstPage.size >= MediaStoreReader.PAGE_SIZE && firstPage.size < counts.all
+            rawLoadedOffset = pageResult.rawRowCount
+            val loaded = MediaDateGrouper.sortCanonical(pageResult.items)
+            _allLoadedItems.value = loaded
+            var more = pageResult.rawRowCount >= MediaStoreReader.PAGE_SIZE && rawLoadedOffset < counts.all
+            _hasMorePages.value = more
             _isLoadingMedia.value = false
-            resolveMissingPlacesInBackground(firstPage)
+            resolveMissingPlacesInBackground(loaded)
+
+            // Drain remaining pages from the freshly scanned snapshot so every device folder and
+            // common album appears immediately on the Albums tab without scrolling first.
+            val seenUris = loaded.mapTo(HashSet()) { it.uri.toString() }
+            val merged = loaded.toMutableList()
+            while (more) {
+                val nextResult = mediaReader.loadPageResult(offset = rawLoadedOffset, limit = MediaStoreReader.PAGE_SIZE)
+                if (nextResult.rawRowCount <= 0) {
+                    more = false
+                    break
+                }
+                rawLoadedOffset += nextResult.rawRowCount
+                val additions = nextResult.items.filter { seenUris.add(it.uri.toString()) }
+                if (additions.isNotEmpty()) {
+                    merged.addAll(additions)
+                    val sorted = MediaDateGrouper.sortCanonical(merged)
+                    _allLoadedItems.value = sorted
+                    resolveMissingPlacesInBackground(additions)
+                }
+                more = nextResult.rawRowCount >= MediaStoreReader.PAGE_SIZE && rawLoadedOffset < counts.all
+                _hasMorePages.value = more
+            }
+            _hasMorePages.value = false
         }
     }
 
     fun loadNextPage() {
         if (_isLoadingMedia.value || _isLoadingMore.value || !_hasMorePages.value) return
         if (_accessState.value == MediaAccessState.DENIED) return
-        val currentOffset = _allLoadedItems.value.size
+        val currentOffset = rawLoadedOffset
         viewModelScope.launch {
             _isLoadingMore.value = true
-            val nextPage = mediaReader.loadPage(offset = currentOffset, limit = MediaStoreReader.PAGE_SIZE)
-            if (nextPage.isEmpty()) {
+            val pageResult = mediaReader.loadPageResult(offset = currentOffset, limit = MediaStoreReader.PAGE_SIZE)
+            if (pageResult.rawRowCount <= 0) {
                 _hasMorePages.value = false
             } else {
-                val existingIds = _allLoadedItems.value.mapTo(HashSet()) { it.id }
-                val merged = MediaDateGrouper.sortCanonical(
-                    _allLoadedItems.value + nextPage.filter { it.id !in existingIds }
-                )
-                _allLoadedItems.value = merged
-                _hasMorePages.value = nextPage.size >= MediaStoreReader.PAGE_SIZE && merged.size < _mediaCounts.value.all
-                resolveMissingPlacesInBackground(nextPage)
+                rawLoadedOffset = currentOffset + pageResult.rawRowCount
+                val existingUris = _allLoadedItems.value.mapTo(HashSet()) { it.uri.toString() }
+                val newItems = pageResult.items.filter { it.uri.toString() !in existingUris }
+                if (newItems.isNotEmpty()) {
+                    _allLoadedItems.value = MediaDateGrouper.sortCanonical(_allLoadedItems.value + newItems)
+                    resolveMissingPlacesInBackground(newItems)
+                }
+                _hasMorePages.value = pageResult.rawRowCount >= MediaStoreReader.PAGE_SIZE &&
+                    rawLoadedOffset < _mediaCounts.value.all
             }
             _isLoadingMore.value = false
         }
+    }
+
+    fun bumpMediaRevision(mediaId: Long) {
+        val next = _mediaRevision.value.toMutableMap()
+        next[mediaId] = (next[mediaId] ?: 0) + 1
+        _mediaRevision.value = next
     }
 
     // Resolves EXIF city names offline in small batches without blocking the gallery or logging locations.
@@ -517,6 +584,11 @@ class MemoryViewModel(
         viewModelScope.launch { repo.setPhotosPerRow(columns) }
     }
 
+    fun setGridDensity(density: GridDensity) {
+        val repo = activeRepository.value ?: return
+        viewModelScope.launch { repo.setGridDensity(density) }
+    }
+
     fun setCornerStyle(style: TileCornerStyle) {
         val repo = activeRepository.value ?: return
         viewModelScope.launch { repo.setCornerStyle(style) }
@@ -532,12 +604,71 @@ class MemoryViewModel(
         viewModelScope.launch { repo.setShowVideoLength(show) }
     }
 
+    fun setAmoledBlack(enabled: Boolean) {
+        val repo = activeRepository.value ?: return
+        viewModelScope.launch { repo.setAmoledBlack(enabled) }
+    }
+
+    fun setTileSpacing(spacing: TileSpacing) {
+        val repo = activeRepository.value ?: return
+        viewModelScope.launch { repo.setTileSpacing(spacing) }
+    }
+
+    fun setTileAspect(aspect: TileAspect) {
+        val repo = activeRepository.value ?: return
+        viewModelScope.launch { repo.setTileAspect(aspect) }
+    }
+
+    fun setSortOrder(order: MediaSortOrder) {
+        val repo = activeRepository.value ?: return
+        viewModelScope.launch { repo.setSortOrder(order) }
+    }
+
+    fun setShowFilenames(show: Boolean) {
+        val repo = activeRepository.value ?: return
+        viewModelScope.launch { repo.setShowFilenames(show) }
+    }
+
+    fun setShowFavouriteBadge(show: Boolean) {
+        val repo = activeRepository.value ?: return
+        viewModelScope.launch { repo.setShowFavouriteBadge(show) }
+    }
+
+    fun setShowItemCounts(show: Boolean) {
+        val repo = activeRepository.value ?: return
+        viewModelScope.launch { repo.setShowItemCounts(show) }
+    }
+
+    fun setSlideshowIntervalSec(seconds: Int) {
+        val repo = activeRepository.value ?: return
+        viewModelScope.launch { repo.setSlideshowIntervalSec(seconds) }
+    }
+
+    fun setSlideshowLoop(loop: Boolean) {
+        val repo = activeRepository.value ?: return
+        viewModelScope.launch { repo.setSlideshowLoop(loop) }
+    }
+
     fun resetCustomize() {
         val repo = activeRepository.value ?: return
         viewModelScope.launch { repo.resetCustomizeSettings() }
     }
 
     // --- Custom albums ---
+
+    fun setSelectedAlbumIds(ids: Set<Long>) { _selectedAlbumIds.value = ids }
+    fun clearAlbumSelection() { _selectedAlbumIds.value = emptySet() }
+
+    fun deleteSelectedAlbums(onDone: (Int) -> Unit = {}) {
+        val repo = activeRepository.value ?: return
+        val ids = _selectedAlbumIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            ids.forEach { repo.deleteAlbum(it) }
+            _selectedAlbumIds.value = emptySet()
+            withContext(Dispatchers.Main) { onDone(ids.size) }
+        }
+    }
 
     fun createAlbum(name: String, onCreated: ((Long) -> Unit)? = null) {
         val repo = activeRepository.value ?: return
@@ -654,6 +785,13 @@ class MemoryViewModel(
 
     fun cancelShareTransfer() {
         shareManager.cancelTransfer()
+    }
+
+    fun setShareSaveFolder(folderKey: String) {
+        val normalized = ShareReceiveFolder.normalize(folderKey)
+        shareManager.setReceiveFolder(normalized)
+        val repo = activeRepository.value ?: return
+        viewModelScope.launch { repo.setShareSaveFolder(normalized) }
     }
 
     fun finishShareSession() {

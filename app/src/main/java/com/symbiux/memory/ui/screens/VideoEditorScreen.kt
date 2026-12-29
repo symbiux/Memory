@@ -2,6 +2,12 @@ package com.symbiux.memory.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +24,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,14 +32,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
@@ -74,6 +89,21 @@ fun VideoEditorScreen(
     var historyTick by remember { mutableIntStateOf(0) }
     var activeTab by remember { mutableStateOf(VideoEditorTab.CROP) }
     var isSaving by remember { mutableStateOf(false) }
+    var viewZoom by remember { mutableFloatStateOf(1f) }
+    var viewPan by remember { mutableStateOf(Offset.Zero) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun clampPan(raw: Offset, zoom: Float): Offset {
+        if (zoom <= 1.02f || canvasSize.width == 0 || canvasSize.height == 0) return Offset.Zero
+        val maxX = (canvasSize.width * (zoom - 1f)) / 2f
+        val maxY = (canvasSize.height * (zoom - 1f)) / 2f
+        return Offset(raw.x.coerceIn(-maxX, maxX), raw.y.coerceIn(-maxY, maxY))
+    }
+
+    fun resetViewZoom() {
+        viewZoom = 1f
+        viewPan = Offset.Zero
+    }
 
     fun commitState(next: VideoEditState) {
         history.push(next)
@@ -123,19 +153,58 @@ fun VideoEditorScreen(
             onSaveCopy = ::saveCopy
         )
 
-        // Central video frame preview with rule-of-thirds crop overlay matching 16-Edit-video.
+        // Central video frame preview with pinch-to-zoom, double-tap, clamped pan, and crop overlay.
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .background(EditorBg)
+                .clip(RoundedCornerShape(0.dp))
+                .onSizeChanged { canvasSize = it }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        do {
+                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                            if (event.changes.count { it.pressed } >= 2) {
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val nextZoom = (viewZoom * zoomChange).coerceIn(1f, 5f)
+                                viewZoom = nextZoom
+                                viewPan = clampPan(viewPan + panChange, nextZoom)
+                                event.changes.forEach { change ->
+                                    if (change.positionChanged()) change.consume()
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        scaleX = viewZoom
+                        scaleY = viewZoom
+                        translationX = viewPan.x
+                        translationY = viewPan.y
                         rotationZ = editState.rotationDegrees.toFloat()
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (viewZoom > 1.05f) resetViewZoom() else viewZoom = 2.5f
+                            }
+                        )
+                    }
+                    .pointerInput(activeTab, viewZoom > 1.05f) {
+                        if (activeTab != VideoEditorTab.TEXT && viewZoom > 1.05f) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                viewPan = clampPan(viewPan + dragAmount * viewZoom, viewZoom)
+                            }
+                        }
                     }
             ) {
                 val request = remember(item.uri, previewFrameMillis) {
@@ -166,6 +235,28 @@ fun VideoEditorScreen(
                             )
                         }
                     )
+                }
+            }
+
+            if (viewZoom > 1.05f) {
+                val zoomLabel = String.format(Locale.US, "%.1f×", viewZoom)
+                Surface(
+                    onClick = ::resetViewZoom,
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .heightIn(min = 48.dp)
+                        .testTag("video_editor_reset_zoom")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                        Text(
+                            text = stringResource(R.string.editor_reset_zoom, zoomLabel),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                    }
                 }
             }
         }

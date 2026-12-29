@@ -1,8 +1,10 @@
 package com.symbiux.memory.ui.screens
 
 import android.app.Activity
+import android.content.Intent
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,11 +32,13 @@ import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -117,6 +121,7 @@ fun VaultUnlockScreen(
 ) {
     VaultSecureFlagEffect()
     BackHandler(onBack = onClose)
+    val context = LocalContext.current
 
     var mode by remember(isConfigured, generatedRecoveryCode) {
         mutableStateOf(
@@ -268,6 +273,40 @@ fun VaultUnlockScreen(
                             )
                         }
                         Spacer(modifier = Modifier.height(8.dp))
+                        val shareChooserTitle = stringResource(R.string.vault_recovery_share_chooser)
+                        val shareBody = stringResource(
+                            R.string.vault_recovery_share_text,
+                            generatedRecoveryCode.orEmpty()
+                        )
+                        OutlinedButton(
+                            enabled = !generatedRecoveryCode.isNullOrBlank(),
+                            onClick = {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareBody)
+                                }
+                                val chooser = Intent.createChooser(sendIntent, shareChooserTitle)
+                                runCatching { context.startActivity(chooser) }
+                            },
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 54.dp)
+                                .testTag("vault_share_recovery_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.vault_recovery_share_cta),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
                         Button(
                             onClick = onConfirmRecoverySaved,
                             shape = RoundedCornerShape(50),

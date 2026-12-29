@@ -84,10 +84,37 @@ private fun buildDarkScheme(accent: AccentOption) = darkColorScheme(
     onError = Color(0xFF690005)
 )
 
+private fun buildAmoledScheme(accent: AccentOption) = darkColorScheme(
+    primary = accent.color,
+    onPrimary = Color.White,
+    primaryContainer = accent.softContainerDark,
+    onPrimaryContainer = DarkText,
+    secondary = DarkSecondaryText,
+    onSecondary = AmoledBackground,
+    secondaryContainer = AmoledSurfaceVariant,
+    onSecondaryContainer = DarkText,
+    background = AmoledBackground,
+    onBackground = DarkText,
+    surface = AmoledCard,
+    onSurface = DarkText,
+    surfaceVariant = AmoledSurfaceVariant,
+    onSurfaceVariant = DarkSecondaryText,
+    surfaceContainerLowest = AmoledBackground,
+    surfaceContainerLow = Color(0xFF070A0E),
+    surfaceContainer = AmoledCard,
+    surfaceContainerHigh = Color(0xFF131922),
+    surfaceContainerHighest = AmoledSurfaceVariant,
+    outline = AmoledOutline,
+    outlineVariant = Color(0xFF1D2430),
+    error = Color(0xFFFF897D),
+    onError = Color(0xFF690005)
+)
+
 @Composable
 fun MemoryTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     accent: AccentOption = AccentOption.COBALT,
+    amoledBlack: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val isDark = when (themeMode) {
@@ -112,12 +139,18 @@ fun MemoryTheme(
         }
     }
 
+    val scheme = when {
+        !isDark -> buildLightScheme(accent)
+        amoledBlack -> buildAmoledScheme(accent)
+        else -> buildDarkScheme(accent)
+    }
+
     CompositionLocalProvider(
         LocalReduceMotion provides reduceMotion,
         LocalIsDarkTheme provides isDark
     ) {
         MaterialTheme(
-            colorScheme = if (isDark) buildDarkScheme(accent) else buildLightScheme(accent),
+            colorScheme = scheme,
             typography = MemoryTypography,
             shapes = MemoryShapes
         ) {

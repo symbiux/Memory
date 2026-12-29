@@ -1,13 +1,17 @@
 package com.symbiux.memory.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +44,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -49,45 +58,162 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.symbiux.memory.data.media.MediaAccessState
 import com.symbiux.memory.data.media.MediaPermissionHelper
 import com.symbiux.memory.ui.components.CircularBackHeader
 
-// Transparent offline permissions audit screen (Settings → Privacy → App permissions).
+// Transparent offline permissions screen (Settings -> Privacy -> App permissions).
+// Clicking any permission row directly launches Android's runtime permission dialog,
+// falling back to App Settings when the system suppresses repeated prompts.
 @Composable
 fun AppPermissionsScreen(
+    onPermissionsChanged: () -> Unit = {},
+    onShowMessage: (text: String, actionLabel: String?, onAction: (() -> Unit)?) -> Unit = { _, _, _ -> },
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val activity = context as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var refreshTick by remember { mutableIntStateOf(0) }
 
-    val mediaState = MediaPermissionHelper.currentAccessState(context)
+    fun openSystemSettings() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshTick++
+                onPermissionsChanged()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val alreadyAllowedMsg = stringResource(R.string.perms_already_allowed_msg)
+    val openSettingsLabel = stringResource(R.string.perm_open_settings)
+    val deniedSettingsMsg = stringResource(R.string.perms_denied_settings_msg)
+    val partialSettingsMsg = stringResource(R.string.perm_partial_banner)
+
+    val mediaLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        refreshTick++
+        onPermissionsChanged()
+        val nowState = MediaPermissionHelper.currentAccessState(context)
+        if (nowState != MediaAccessState.FULL) {
+            onShowMessage(
+                if (nowState == MediaAccessState.PARTIAL) partialSettingsMsg else deniedSettingsMsg,
+                openSettingsLabel,
+                ::openSystemSettings
+            )
+        }
+    }
+
+    val locationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        refreshTick++
+        onPermissionsChanged()
+        if (!granted) {
+            onShowMessage(deniedSettingsMsg, openSettingsLabel, ::openSystemSettings)
+        }
+    }
+
+    val nearbyPermissions = remember {
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_ADVERTISE,
+                Manifest.permission.BLUETOOTH_CONNECT,
+                Manifest.permission.NEARBY_WIFI_DEVICES
+            )
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> arrayOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_ADVERTISE,
+                Manifest.permission.BLUETOOTH_CONNECT
+            )
+            else -> arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+
+    val nearbyLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        refreshTick++
+        onPermissionsChanged()
+        if (!grants.values.all { it }) {
+            onShowMessage(deniedSettingsMsg, openSettingsLabel, ::openSystemSettings)
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        refreshTick++
+        onPermissionsChanged()
+        if (!granted) {
+            onShowMessage(deniedSettingsMsg, openSettingsLabel, ::openSystemSettings)
+        }
+    }
+
+    // Touch refreshTick so every return from dialog / Settings recalculates live statuses.
+    val mediaState = remember(refreshTick) { MediaPermissionHelper.currentAccessState(context) }
     val mediaStatus = when (mediaState) {
         MediaAccessState.FULL -> stringResource(R.string.perms_status_allowed)
         MediaAccessState.PARTIAL -> stringResource(R.string.perms_status_partial)
         MediaAccessState.DENIED -> stringResource(R.string.perms_status_off)
     }
 
-    val mediaLocationGranted = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.ACCESS_MEDIA_LOCATION
-    ) == PackageManager.PERMISSION_GRANTED
+    val mediaLocationGranted = remember(refreshTick) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_MEDIA_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
-    val cameraGranted = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.CAMERA
-    ) == PackageManager.PERMISSION_GRANTED
+    val cameraGranted = remember(refreshTick) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
-    val nearbyGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED
-    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-    } else {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    val nearbyGranted = remember(refreshTick) {
+        nearbyPermissions.all {
+            ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    fun requestSingleWithFallback(
+        permission: String,
+        isGranted: Boolean,
+        launch: () -> Unit
+    ) {
+        if (isGranted) {
+            onShowMessage(alreadyAllowedMsg, null, null)
+            return
+        }
+        val act = activity
+        val canPrompt = act == null ||
+            ActivityCompat.shouldShowRequestPermissionRationale(act, permission) ||
+            ContextCompat.checkSelfPermission(context, permission) != PackageManager.PERMISSION_GRANTED
+        if (canPrompt) {
+            launch()
+        } else {
+            openSystemSettings()
+        }
     }
 
     Column(
@@ -151,6 +277,15 @@ fun AppPermissionsScreen(
             }
 
             item {
+                Text(
+                    text = stringResource(R.string.perms_tap_to_allow_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+
+            item {
                 Surface(
                     shape = RoundedCornerShape(26.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -163,7 +298,16 @@ fun AppPermissionsScreen(
                             title = stringResource(R.string.perms_photos_title),
                             reason = stringResource(R.string.perms_photos_reason),
                             status = mediaStatus,
-                            isPositive = mediaState != MediaAccessState.DENIED
+                            isPositive = mediaState == MediaAccessState.FULL,
+                            isPartial = mediaState == MediaAccessState.PARTIAL,
+                            testTag = "permission_row_photos",
+                            onClick = {
+                                if (mediaState == MediaAccessState.FULL) {
+                                    onShowMessage(alreadyAllowedMsg, null, null)
+                                } else {
+                                    mediaLauncher.launch(MediaPermissionHelper.permissionsToRequest())
+                                }
+                            }
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
                         PermissionAuditRow(
@@ -171,7 +315,16 @@ fun AppPermissionsScreen(
                             title = stringResource(R.string.perms_location_title),
                             reason = stringResource(R.string.perms_location_reason),
                             status = stringResource(if (mediaLocationGranted) R.string.perms_status_allowed else R.string.perms_status_off),
-                            isPositive = mediaLocationGranted
+                            isPositive = mediaLocationGranted,
+                            testTag = "permission_row_location",
+                            onClick = {
+                                requestSingleWithFallback(
+                                    Manifest.permission.ACCESS_MEDIA_LOCATION,
+                                    mediaLocationGranted
+                                ) {
+                                    locationLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+                                }
+                            }
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
                         PermissionAuditRow(
@@ -179,7 +332,15 @@ fun AppPermissionsScreen(
                             title = stringResource(R.string.perms_nearby_title),
                             reason = stringResource(R.string.perms_nearby_reason),
                             status = stringResource(if (nearbyGranted) R.string.perms_status_allowed else R.string.perms_status_off),
-                            isPositive = nearbyGranted
+                            isPositive = nearbyGranted,
+                            testTag = "permission_row_nearby",
+                            onClick = {
+                                if (nearbyGranted) {
+                                    onShowMessage(alreadyAllowedMsg, null, null)
+                                } else {
+                                    nearbyLauncher.launch(nearbyPermissions)
+                                }
+                            }
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
                         PermissionAuditRow(
@@ -187,7 +348,16 @@ fun AppPermissionsScreen(
                             title = stringResource(R.string.perms_camera_title),
                             reason = stringResource(R.string.perms_camera_reason),
                             status = stringResource(if (cameraGranted) R.string.perms_status_allowed else R.string.perms_status_off),
-                            isPositive = cameraGranted
+                            isPositive = cameraGranted,
+                            testTag = "permission_row_camera",
+                            onClick = {
+                                requestSingleWithFallback(
+                                    Manifest.permission.CAMERA,
+                                    cameraGranted
+                                ) {
+                                    cameraLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            }
                         )
                     }
                 }
@@ -195,12 +365,7 @@ fun AppPermissionsScreen(
 
             item {
                 Button(
-                    onClick = {
-                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = Uri.fromParts("package", context.packageName, null)
-                        }
-                        runCatching { context.startActivity(intent) }
-                    },
+                    onClick = ::openSystemSettings,
                     shape = RoundedCornerShape(50),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -225,13 +390,19 @@ private fun PermissionAuditRow(
     title: String,
     reason: String,
     status: String,
-    isPositive: Boolean
+    isPositive: Boolean,
+    isPartial: Boolean = false,
+    testTag: String,
+    onClick: () -> Unit
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 16.dp)
+            .testTag(testTag)
     ) {
         Icon(
             imageVector = icon,
@@ -253,14 +424,24 @@ private fun PermissionAuditRow(
             )
         }
         Spacer(modifier = Modifier.width(10.dp))
+        val pillBg = when {
+            isPositive -> Color(0xFF0E6E46).copy(alpha = 0.14f)
+            isPartial -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.surfaceVariant
+        }
+        val pillText = when {
+            isPositive -> Color(0xFF0E6E46)
+            isPartial -> MaterialTheme.colorScheme.onPrimaryContainer
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
         Surface(
             shape = RoundedCornerShape(50),
-            color = if (isPositive) Color(0xFF0E6E46).copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant
+            color = pillBg
         ) {
             Text(
                 text = status,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = if (isPositive) Color(0xFF0E6E46) else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = pillText,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
             )
         }

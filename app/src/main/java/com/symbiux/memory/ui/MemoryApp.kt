@@ -14,9 +14,17 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -24,8 +32,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -53,8 +63,14 @@ import com.example.R
 import com.symbiux.memory.data.StorageState
 import com.symbiux.memory.data.albums.AutoAlbumType
 import com.symbiux.memory.data.db.TrashItemEntity
+import com.symbiux.memory.data.media.MediaDateGrouper
+import com.symbiux.memory.data.media.MediaExifAndRotationHelper
+import com.symbiux.memory.data.media.MediaAccessState
 import com.symbiux.memory.data.media.MediaItem
+import com.symbiux.memory.data.media.MediaMetadataScrubber
 import com.symbiux.memory.data.media.MediaPermissionHelper
+import com.symbiux.memory.data.media.MetadataScrubResult
+import com.symbiux.memory.data.media.PendingRotationRequest
 import com.symbiux.memory.data.security.BiometricAuthHelper
 import com.symbiux.memory.data.security.BiometricAvailability
 import com.symbiux.memory.data.share.ShareAppHelper
@@ -155,7 +171,11 @@ fun MemoryApp(viewModel: MemoryViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    MemoryTheme(themeMode = customize.themeMode, accent = customize.accentOption) {
+    MemoryTheme(
+        themeMode = customize.themeMode,
+        accent = customize.accentOption,
+        amoledBlack = customize.amoledBlack
+    ) {
         when (val state = storageState) {
             is StorageState.Loading -> LoadingScreen()
             is StorageState.Error -> DatabaseErrorScreen(
@@ -209,11 +229,13 @@ private fun MemoryMainContent(
     val favouriteIds by viewModel.favouriteIds.collectAsStateWithLifecycle()
     val placeNames by viewModel.placeNames.collectAsStateWithLifecycle()
     val autoAlbums by viewModel.autoAlbums.collectAsStateWithLifecycle()
+    val deviceFolders by viewModel.deviceFolders.collectAsStateWithLifecycle()
     val customAlbums by viewModel.customAlbums.collectAsStateWithLifecycle()
     val albumItemsMap by viewModel.albumItemsMap.collectAsStateWithLifecycle()
     val citiesMap by viewModel.citiesMap.collectAsStateWithLifecycle()
     val activeTrashItems by viewModel.activeTrashItems.collectAsStateWithLifecycle()
     val stories by viewModel.stories.collectAsStateWithLifecycle()
+    val mediaRevision by viewModel.mediaRevision.collectAsStateWithLifecycle()
     val vaultConfigured by viewModel.vaultConfigured.collectAsStateWithLifecycle()
     val vaultUnlocked by viewModel.vaultUnlocked.collectAsStateWithLifecycle()
     val vaultBusy by viewModel.vaultBusy.collectAsStateWithLifecycle()
@@ -245,6 +267,7 @@ private fun MemoryMainContent(
     val activeFilter by viewModel.activeFilter.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
+    val selectedAlbumIds by viewModel.selectedAlbumIds.collectAsStateWithLifecycle()
     val isLoadingMedia by viewModel.isLoadingMedia.collectAsStateWithLifecycle()
     val isLoadingMore by viewModel.isLoadingMore.collectAsStateWithLifecycle()
     val hasMorePages by viewModel.hasMorePages.collectAsStateWithLifecycle()
@@ -253,6 +276,7 @@ private fun MemoryMainContent(
     val isDiscoveringPhones by viewModel.isDiscoveringPhones.collectAsStateWithLifecycle()
     val activeReceiveSession by viewModel.activeReceiveSession.collectAsStateWithLifecycle()
     val transferState by viewModel.transferState.collectAsStateWithLifecycle()
+    val shareSaveFolder by viewModel.shareSaveFolder.collectAsStateWithLifecycle()
 
     val fragmentActivity = context as? FragmentActivity
     val biometricAvailability = remember(context) { BiometricAuthHelper.availability(context) }
@@ -273,6 +297,17 @@ private fun MemoryMainContent(
     val currentRoute = backStack.lastOrNull() ?: AppRoute.HOME
     val openAlbum = openAlbumStack.lastOrNull()
     var showAlbumPicker by remember { mutableStateOf(false) }
+    var albumPickerOverrideTargets by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var albumDetailSelectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var bulkScrubTargets by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+
+    LaunchedEffect(currentRoute, openAlbum) {
+        if (currentRoute != AppRoute.ALBUM_DETAIL) {
+            albumDetailSelectedIds = emptySet()
+        } else {
+            albumDetailSelectedIds = emptySet()
+        }
+    }
 
     fun navigateTo(route: AppRoute) {
         if (backStack.lastOrNull() != route) {
@@ -304,6 +339,11 @@ private fun MemoryMainContent(
     var viewerItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var viewerStartIndex by remember { mutableIntStateOf(0) }
     var viewerStartMediaId by remember { mutableStateOf<Long?>(null) }
+    var viewerLastViewedMediaId by remember { mutableStateOf<Long?>(null) }
+    var galleryScrollToMediaId by remember { mutableStateOf<Long?>(null) }
+    var albumScrollToMediaId by remember { mutableStateOf<Long?>(null) }
+    var viewerOpenedFromAlbum by remember { mutableStateOf(false) }
+    var viewerStartInSlideshow by remember { mutableStateOf(false) }
     var viewerSourceBounds by remember { mutableStateOf<Rect?>(null) }
     var editingItem by remember { mutableStateOf<MediaItem?>(null) }
 
@@ -351,12 +391,9 @@ private fun MemoryMainContent(
         pendingVaultEntries = emptyList()
         if (entries.isEmpty()) return@rememberLauncherForActivityResult
         if (result.resultCode == Activity.RESULT_OK) {
-            viewModel.confirmHideToVault(entries) {
-                messageState.show(context.getString(R.string.vault_moved_in_msg, entries.size))
-            }
+            viewModel.confirmHideToVault(entries) {}
         } else {
             viewModel.cancelHideToVault(entries)
-            messageState.show(context.getString(R.string.trash_cancelled_msg))
         }
     }
 
@@ -368,15 +405,11 @@ private fun MemoryMainContent(
     }
 
     fun triggerVaultBiometricUnlock() {
-        val activity = fragmentActivity ?: run {
-            messageState.show(context.getString(R.string.app_lock_fp_unavailable))
-            return
-        }
+        val activity = fragmentActivity ?: return
         scope.launch {
             val blob = viewModel.getVaultBiometricBlob()
             if (blob == null) {
                 viewModel.disableVaultFingerprint()
-                messageState.show(context.getString(R.string.app_lock_fp_invalidated))
                 return@launch
             }
             BiometricAuthHelper.authenticateAndDecrypt(
@@ -389,9 +422,8 @@ private fun MemoryMainContent(
                 onSuccess = { key -> viewModel.unlockVaultWithBiometricKey(key) },
                 onKeyInvalidated = {
                     viewModel.disableVaultFingerprint()
-                    messageState.show(context.getString(R.string.app_lock_fp_invalidated))
                 },
-                onError = { msg -> messageState.show(msg) }
+                onError = { _ -> }
             )
         }
     }
@@ -443,17 +475,12 @@ private fun MemoryMainContent(
                     pendingHideAfterUnlock = targets
                     navigateTo(AppRoute.VAULT_UNLOCK)
                 }
-                is PrepareVaultResult.NotEnoughSpace -> {
-                    messageState.show(context.getString(R.string.trash_not_enough_space))
-                }
-                is PrepareVaultResult.Failed -> {
-                    messageState.show(context.getString(R.string.vault_encrypt_failed))
-                }
+                is PrepareVaultResult.NotEnoughSpace -> Unit
+                is PrepareVaultResult.Failed -> Unit
                 is PrepareVaultResult.Ready -> {
                     val intent = runCatching { viewModel.buildVaultDeleteRequest(targets.map { it.uri }) }.getOrNull()
                     if (intent == null) {
                         viewModel.cancelHideToVault(prep.entries)
-                        messageState.show(context.getString(R.string.vault_encrypt_failed))
                     } else {
                         pendingVaultEntries = prep.entries
                         runCatching {
@@ -461,7 +488,6 @@ private fun MemoryMainContent(
                         }.onFailure {
                             pendingVaultEntries = emptyList()
                             viewModel.cancelHideToVault(prep.entries)
-                            messageState.show(context.getString(R.string.trash_cancelled_msg))
                         }
                     }
                 }
@@ -517,161 +543,456 @@ private fun MemoryMainContent(
         }
     }
 
+    // Pending JPEG rotation waiting for Android's MediaStore.createWriteRequest approval.
+    var pendingRotation by remember { mutableStateOf<PendingRotationRequest?>(null) }
+
+    suspend fun performJpegOrientationWrite(req: PendingRotationRequest) {
+        val ok = MediaExifAndRotationHelper.applyJpegOrientationInPlace(
+            context = context,
+            uri = req.item.uri,
+            exifOrientation = req.newOrientation
+        )
+        if (!ok) {
+            messageState.show(context.getString(R.string.rotate_failed_msg))
+            return
+        }
+        viewModel.bumpMediaRevision(req.item.id)
+        if (req.isUndo) {
+            messageState.show(context.getString(R.string.rotate_undone_msg))
+        } else {
+            messageState.show(
+                text = context.getString(R.string.rotate_saved_msg, req.deltaDegrees),
+                actionLabel = undoLabel,
+                onAction = {
+                    val undoReq = PendingRotationRequest(
+                        item = req.item,
+                        deltaDegrees = 0,
+                        previousOrientation = req.newOrientation,
+                        newOrientation = req.previousOrientation,
+                        isUndo = true
+                    )
+                    scope.launch { performJpegOrientationWrite(undoReq) }
+                }
+            )
+        }
+    }
+
+    val writeRequestLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val req = pendingRotation
+        pendingRotation = null
+        if (req == null) return@rememberLauncherForActivityResult
+        if (result.resultCode == Activity.RESULT_OK) {
+            scope.launch { performJpegOrientationWrite(req) }
+        } else {
+            messageState.show(context.getString(R.string.rotate_permission_denied))
+        }
+    }
+
+    fun startJpegRotateFlow(item: MediaItem, deltaDegrees: Int) {
+        scope.launch {
+            val prev = MediaExifAndRotationHelper.readJpegOrientation(context, item.uri)
+            val next = MediaExifAndRotationHelper.computeRotatedOrientation(prev, deltaDegrees)
+            val req = PendingRotationRequest(
+                item = item,
+                deltaDegrees = deltaDegrees,
+                previousOrientation = prev,
+                newOrientation = next
+            )
+            // Try writing directly first (already allowed for app-owned media); otherwise request system approval.
+            val directOk = MediaExifAndRotationHelper.applyJpegOrientationInPlace(context, item.uri, next)
+            if (directOk) {
+                viewModel.bumpMediaRevision(item.id)
+                messageState.show(
+                    text = context.getString(R.string.rotate_saved_msg, deltaDegrees),
+                    actionLabel = undoLabel,
+                    onAction = {
+                        scope.launch {
+                            performJpegOrientationWrite(
+                                PendingRotationRequest(
+                                    item = item,
+                                    deltaDegrees = 0,
+                                    previousOrientation = next,
+                                    newOrientation = prev,
+                                    isUndo = true
+                                )
+                            )
+                        }
+                    }
+                )
+            } else {
+                val pendingIntent = MediaExifAndRotationHelper.buildWriteRequest(context, listOf(item.uri))
+                if (pendingIntent == null) {
+                    messageState.show(context.getString(R.string.rotate_failed_msg))
+                } else {
+                    pendingRotation = req
+                    runCatching {
+                        writeRequestLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+                    }.onFailure {
+                        pendingRotation = null
+                        messageState.show(context.getString(R.string.rotate_failed_msg))
+                    }
+                }
+            }
+        }
+    }
+
+    // Pending metadata scrub waiting for MediaStore.createWriteRequest approval.
+    var pendingScrubItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+
+    suspend fun finishScrubInPlace(targets: List<MediaItem>): Int {
+        var cleaned = 0
+        targets.forEach { target ->
+            if (MediaMetadataScrubber.scrubInPlace(context, target) is MetadataScrubResult.OverwrittenInPlace) {
+                cleaned++
+                viewModel.bumpMediaRevision(target.id)
+            }
+        }
+        return cleaned
+    }
+
+    val scrubWriteRequestLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val pending = pendingScrubItems
+        pendingScrubItems = emptyList()
+        if (pending.isEmpty()) return@rememberLauncherForActivityResult
+        if (result.resultCode == Activity.RESULT_OK) {
+            scope.launch {
+                val cleaned = finishScrubInPlace(pending)
+                if (cleaned == 1 && pending.size == 1) {
+                    messageState.show(context.getString(R.string.metadata_overwritten_msg))
+                } else if (cleaned > 0) {
+                    messageState.show(context.getString(R.string.metadata_bulk_done_msg, cleaned))
+                } else {
+                    messageState.show(context.getString(R.string.metadata_failed_msg))
+                }
+            }
+        } else {
+            messageState.show(context.getString(R.string.rotate_permission_denied))
+        }
+    }
+
+    fun startMetadataCleanCopy(targets: List<MediaItem>) {
+        val eligible = targets.filter { MediaMetadataScrubber.canScrubAsCopy(it) }
+        if (eligible.isEmpty()) {
+            messageState.show(context.getString(R.string.metadata_unsupported_msg))
+            return
+        }
+        scope.launch {
+            var savedCount = 0
+            var lastSavedName = ""
+            eligible.forEach { target ->
+                when (val res = MediaMetadataScrubber.saveCleanCopy(context, target)) {
+                    is MetadataScrubResult.CleanCopySaved -> {
+                        savedCount++
+                        lastSavedName = res.displayName
+                    }
+                    else -> Unit
+                }
+            }
+            if (savedCount > 0) {
+                viewModel.reloadMedia()
+                if (savedCount == 1 && eligible.size == 1) {
+                    messageState.show(context.getString(R.string.metadata_clean_copy_saved, lastSavedName))
+                } else {
+                    messageState.show(context.getString(R.string.metadata_bulk_done_msg, savedCount))
+                }
+            } else {
+                messageState.show(context.getString(R.string.metadata_failed_msg))
+            }
+        }
+    }
+
+    fun startMetadataOverwriteFlow(targets: List<MediaItem>) {
+        val eligible = targets.filter { MediaMetadataScrubber.canScrubInPlace(it) }
+        if (eligible.isEmpty()) {
+            messageState.show(context.getString(R.string.metadata_unsupported_msg))
+            return
+        }
+        scope.launch {
+            var cleanedNow = 0
+            val needsPermission = mutableListOf<MediaItem>()
+            eligible.forEach { target ->
+                if (MediaMetadataScrubber.scrubInPlace(context, target) is MetadataScrubResult.OverwrittenInPlace) {
+                    cleanedNow++
+                    viewModel.bumpMediaRevision(target.id)
+                } else {
+                    needsPermission.add(target)
+                }
+            }
+            if (needsPermission.isNotEmpty()) {
+                val pendingIntent = MediaExifAndRotationHelper.buildWriteRequest(
+                    context,
+                    needsPermission.map { it.uri }
+                )
+                if (pendingIntent != null) {
+                    pendingScrubItems = needsPermission
+                    runCatching {
+                        scrubWriteRequestLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+                    }.onFailure {
+                        pendingScrubItems = emptyList()
+                        messageState.show(context.getString(R.string.metadata_failed_msg))
+                    }
+                    return@launch
+                }
+            }
+            if (cleanedNow == 1 && eligible.size == 1) {
+                messageState.show(context.getString(R.string.metadata_overwritten_msg))
+            } else if (cleanedNow > 0) {
+                messageState.show(context.getString(R.string.metadata_bulk_done_msg, cleanedNow))
+            } else {
+                messageState.show(context.getString(R.string.metadata_failed_msg))
+            }
+        }
+    }
+
+    var wasPartialBeforePrompt by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         viewModel.refreshMediaAccess()
+        val nowState = MediaPermissionHelper.currentAccessState(context)
+        if (wasPartialBeforePrompt && nowState == MediaAccessState.PARTIAL) {
+            messageState.show(
+                text = context.getString(R.string.perm_partial_banner),
+                actionLabel = context.getString(R.string.perm_open_settings),
+                onAction = { MediaPermissionHelper.openAppSettings(context) }
+            )
+        }
+        wasPartialBeforePrompt = false
     }
 
-    val isSelectionActive = selectedIds.isNotEmpty() && currentRoute == AppRoute.HOME && selectedTab == MemoryTab.PHOTOS
+    val isSelectionActive = (selectedIds.isNotEmpty() && currentRoute == AppRoute.HOME && selectedTab == MemoryTab.PHOTOS) ||
+        (selectedAlbumIds.isNotEmpty() && currentRoute == AppRoute.HOME && selectedTab == MemoryTab.ALBUMS)
 
     Box(modifier = Modifier.fillMaxSize()) {
         when (currentRoute) {
             AppRoute.HOME -> {
+                val tabs = MemoryTab.entries
+                val pagerState = rememberPagerState(
+                    initialPage = tabs.indexOf(selectedTab).coerceAtLeast(0),
+                    pageCount = { tabs.size }
+                )
+                LaunchedEffect(selectedTab) {
+                    val targetPage = tabs.indexOf(selectedTab).coerceAtLeast(0)
+                    if (pagerState.currentPage != targetPage && !pagerState.isScrollInProgress) {
+                        pagerState.animateScrollToPage(targetPage)
+                    }
+                }
+                LaunchedEffect(pagerState.settledPage) {
+                    val settledTab = tabs.getOrNull(pagerState.settledPage)
+                    if (settledTab != null && settledTab != selectedTab) {
+                        selectedTab = settledTab
+                    }
+                }
+
                 BackHandler(enabled = !isSelectionActive && selectedTab != MemoryTab.PHOTOS) {
                     selectedTab = MemoryTab.PHOTOS
                 }
                 Box(modifier = Modifier.fillMaxSize()) {
-                    when (selectedTab) {
-                        MemoryTab.PHOTOS -> GalleryScreen(
-                            accessState = accessState,
-                            items = visibleItems,
-                            counts = mediaCounts,
-                            favouriteIds = favouriteIds,
-                            placeNames = placeNames,
-                            activeFilter = activeFilter,
-                            searchQuery = searchQuery,
-                            customize = customize,
-                            selectedIds = selectedIds,
-                            isLoading = isLoadingMedia,
-                            isLoadingMore = isLoadingMore,
-                            hasMorePages = hasMorePages,
-                            onRequestAccess = {
-                                permissionLauncher.launch(MediaPermissionHelper.permissionsToRequest())
-                            },
-                            onFilterChange = viewModel::setFilter,
-                            onSearchQueryChange = viewModel::setSearchQuery,
-                            onLoadMore = viewModel::loadNextPage,
-                            onOpenSettings = { navigateTo(AppRoute.SETTINGS) },
-                            onOpenItem = { index, bounds ->
-                                viewerItems = visibleItems
-                                viewerStartIndex = index
-                                viewerStartMediaId = visibleItems.getOrNull(index)?.id
-                                viewerSourceBounds = bounds
-                                viewerOpen = true
-                            },
-                            onOpenMediaItem = { item, orderedItems, bounds ->
-                                val resolvedIndex = orderedItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
-                                viewerItems = orderedItems
-                                viewerStartIndex = resolvedIndex
-                                viewerStartMediaId = item.id
-                                viewerSourceBounds = bounds
-                                viewerOpen = true
-                            },
-                            onSelectionChange = viewModel::setSelectedIds,
-                            onSelectionShareAnotherPhone = {
-                                val targets = allItems.filter { it.id in selectedIds }
-                                viewModel.setShareQueue(targets)
-                                viewModel.clearSelection()
-                                selectedTab = MemoryTab.SHARE
-                                if (hasNearbyPermissions) viewModel.startNearbyDiscovery()
-                            },
-                            onSelectionShareOtherApps = {
-                                val targets = allItems.filter { it.id in selectedIds }
-                                ShareAppHelper.launchShareMedia(
-                                    context,
-                                    targets,
-                                    context.getString(R.string.share_other_apps_button)
-                                )
-                            },
-                            onSelectionAddToAlbum = { showAlbumPicker = true },
-                            onSelectionHide = {
-                                val targets = allItems.filter { it.id in selectedIds }
-                                startHideToVaultFlow(targets)
-                            },
-                            onSelectionFavourite = {
-                                val count = selectedIds.size
-                                viewModel.favouriteSelectedItems()
-                                messageState.show(context.getString(R.string.selection_fav_added_msg, count))
-                            },
-                            onSelectionDelete = {
-                                val targets = allItems.filter { it.id in selectedIds }
-                                startSafeTrashFlow(targets)
-                            },
-                            onPullOpenVault = { openVaultFlow() }
-                        )
-                        MemoryTab.ALBUMS -> AlbumsScreen(
-                            autoAlbums = autoAlbums,
-                            customAlbums = customAlbums,
-                            albumItemsMap = albumItemsMap,
-                            stories = stories,
-                            trashCount = activeTrashItems.size,
-                            cleanupIssueCount = cleanupResult.totalIssueCount,
-                            newEventCount = eventSuggestions.size,
-                            onOpenSettings = { navigateTo(AppRoute.SETTINGS) },
-                            onOpenTrash = { navigateTo(AppRoute.TRASH) },
-                            onOpenCleanUp = {
-                                navigateTo(AppRoute.CLEAN_UP)
-                                viewModel.runCleanupScan()
-                            },
-                            onOpenNewPhotos = { navigateTo(AppRoute.NEW_PHOTOS) },
-                            onOpenAlbum = { target ->
-                                openAlbumStack.clear()
-                                openAlbumStack.add(target)
-                                navigateTo(AppRoute.ALBUM_DETAIL)
-                            },
-                            onCreateAlbum = { name ->
-                                viewModel.createAlbum(name)
-                                messageState.show(context.getString(R.string.album_created_msg, name))
-                            },
-                            onRenameAlbum = { id, newName ->
-                                viewModel.renameAlbum(id, newName)
-                                messageState.show(context.getString(R.string.album_renamed_msg))
-                            },
-                            onMoveAlbum = viewModel::moveAlbum,
-                            onDeleteAlbum = { id ->
-                                viewModel.deleteAlbum(id)
-                                messageState.show(context.getString(R.string.album_deleted_msg))
-                            }
-                        )
-                        MemoryTab.SHARE -> {
-                            DisposableEffect(hasNearbyPermissions) {
-                                if (hasNearbyPermissions) viewModel.startNearbyDiscovery()
-                                onDispose { viewModel.stopNearbyDiscovery() }
-                            }
-                            ShareTabScreen(
-                                shareQueue = shareQueue,
-                                nearbyPhones = nearbyPhones,
-                                isDiscovering = isDiscoveringPhones,
-                                hasNearbyPermissions = hasNearbyPermissions,
-                                onRequestNearbyPermissions = {
-                                    nearbyPermissionLauncher.launch(viewModel.shareManager.requiredPermissions())
+                    HorizontalPager(
+                        state = pagerState,
+                        userScrollEnabled = !isSelectionActive,
+                        beyondViewportPageCount = 1,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("home_tab_pager")
+                    ) { page ->
+                        when (tabs[page]) {
+                            MemoryTab.PHOTOS -> GalleryScreen(
+                                accessState = accessState,
+                                items = visibleItems,
+                                counts = mediaCounts,
+                                favouriteIds = favouriteIds,
+                                placeNames = placeNames,
+                                activeFilter = activeFilter,
+                                searchQuery = searchQuery,
+                                customize = customize,
+                                selectedIds = selectedIds,
+                                isLoading = isLoadingMedia,
+                                isLoadingMore = isLoadingMore,
+                                hasMorePages = hasMorePages,
+                                onRequestAccess = {
+                                    wasPartialBeforePrompt = accessState == MediaAccessState.PARTIAL
+                                    permissionLauncher.launch(MediaPermissionHelper.permissionsToRequest())
                                 },
-                                onChangeSelection = {
-                                    selectedTab = MemoryTab.PHOTOS
+                                onOpenAppSettings = { MediaPermissionHelper.openAppSettings(context) },
+                                onFilterChange = viewModel::setFilter,
+                                onSearchQueryChange = viewModel::setSearchQuery,
+                                onLoadMore = viewModel::loadNextPage,
+                                onOpenSettings = { navigateTo(AppRoute.SETTINGS) },
+                                onOpenItem = { index, bounds ->
+                                    viewerItems = visibleItems
+                                    viewerStartIndex = index
+                                    viewerStartMediaId = visibleItems.getOrNull(index)?.id
+                                    viewerLastViewedMediaId = viewerStartMediaId
+                                    viewerOpenedFromAlbum = false
+                                    viewerStartInSlideshow = false
+                                    viewerSourceBounds = bounds
+                                    viewerOpen = true
                                 },
-                                onSelectPhone = {
-                                    if (shareQueue.isNotEmpty()) {
-                                        navigateTo(AppRoute.QR_SCAN)
-                                    } else {
-                                        messageState.show(context.getString(R.string.share_none_selected_body))
-                                    }
+                                onOpenMediaItem = { item, orderedItems, bounds ->
+                                    val resolvedIndex = orderedItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                                    viewerItems = orderedItems
+                                    viewerStartIndex = resolvedIndex
+                                    viewerStartMediaId = item.id
+                                    viewerLastViewedMediaId = item.id
+                                    viewerOpenedFromAlbum = false
+                                    viewerStartInSlideshow = false
+                                    viewerSourceBounds = bounds
+                                    viewerOpen = true
                                 },
-                                onScanQr = { navigateTo(AppRoute.QR_SCAN) },
-                                onReceiveOnThisPhone = {
-                                    viewModel.startReceiveSession()
-                                    navigateTo(AppRoute.RECEIVE)
+                                onSelectionChange = viewModel::setSelectedIds,
+                                onSelectionShareAnotherPhone = {
+                                    val targets = allItems.filter { it.id in selectedIds }
+                                    viewModel.setShareQueue(targets)
+                                    viewModel.clearSelection()
+                                    selectedTab = MemoryTab.SHARE
+                                    if (hasNearbyPermissions) viewModel.startNearbyDiscovery()
                                 },
-                                onShareOtherApps = {
+                                onSelectionShareOtherApps = {
+                                    val targets = allItems.filter { it.id in selectedIds }
                                     ShareAppHelper.launchShareMedia(
                                         context,
-                                        shareQueue,
+                                        targets,
                                         context.getString(R.string.share_other_apps_button)
                                     )
                                 },
-                                onOpenShareApp = { navigateTo(AppRoute.SHARE_APP) },
-                                onOpenSettings = { navigateTo(AppRoute.SETTINGS) }
+                                onSelectionAddToAlbum = {
+                                    albumPickerOverrideTargets = null
+                                    showAlbumPicker = true
+                                },
+                                onSelectionHide = {
+                                    val targets = allItems.filter { it.id in selectedIds }
+                                    startHideToVaultFlow(targets)
+                                },
+                                onSelectionFavourite = {
+                                    val count = selectedIds.size
+                                    viewModel.favouriteSelectedItems()
+                                    messageState.show(context.getString(R.string.selection_fav_added_msg, count))
+                                },
+                                onSelectionCleanMetadata = {
+                                    val targets = allItems.filter { it.id in selectedIds }
+                                    if (targets.isNotEmpty()) bulkScrubTargets = targets
+                                },
+                                onSelectionDelete = {
+                                    val targets = allItems.filter { it.id in selectedIds }
+                                    startSafeTrashFlow(targets)
+                                },
+                                onPullOpenVault = { openVaultFlow() },
+                                onGridDensityChange = viewModel::setGridDensity,
+                                mediaRevision = mediaRevision,
+                                scrollToMediaId = galleryScrollToMediaId,
+                                onScrollToMediaHandled = { galleryScrollToMediaId = null }
                             )
+                            MemoryTab.ALBUMS -> AlbumsScreen(
+                                autoAlbums = autoAlbums,
+                                customAlbums = customAlbums,
+                                albumItemsMap = albumItemsMap,
+                                stories = stories,
+                                deviceFolders = deviceFolders,
+                                trashCount = activeTrashItems.size,
+                                cleanupIssueCount = cleanupResult.totalIssueCount,
+                                newEventCount = eventSuggestions.size,
+                                accessState = accessState,
+                                selectedAlbumIds = selectedAlbumIds,
+                                customize = customize,
+                                onSelectedAlbumIdsChange = viewModel::setSelectedAlbumIds,
+                                onShareSelectedAlbums = {
+                                    val targets = selectedAlbumIds
+                                        .flatMap { id -> albumItemsMap[id].orEmpty() }
+                                        .distinctBy { it.uri }
+                                    if (targets.isNotEmpty()) {
+                                        ShareAppHelper.launchShareMedia(
+                                            context,
+                                            targets,
+                                            context.getString(R.string.share_other_apps_button)
+                                        )
+                                    }
+                                    viewModel.clearAlbumSelection()
+                                },
+                                onDeleteSelectedAlbums = {
+                                    viewModel.deleteSelectedAlbums { count ->
+                                        messageState.show(context.getString(R.string.albums_deleted_bulk_msg, count))
+                                    }
+                                },
+                                onRequestAccess = {
+                                    wasPartialBeforePrompt = accessState == MediaAccessState.PARTIAL
+                                    permissionLauncher.launch(MediaPermissionHelper.permissionsToRequest())
+                                },
+                                onOpenAppSettings = { MediaPermissionHelper.openAppSettings(context) },
+                                onOpenSettings = { navigateTo(AppRoute.SETTINGS) },
+                                onOpenTrash = { navigateTo(AppRoute.TRASH) },
+                                onOpenCleanUp = {
+                                    navigateTo(AppRoute.CLEAN_UP)
+                                    viewModel.runCleanupScan()
+                                },
+                                onOpenNewPhotos = { navigateTo(AppRoute.NEW_PHOTOS) },
+                                onOpenAlbum = { target ->
+                                    openAlbumStack.clear()
+                                    openAlbumStack.add(target)
+                                    navigateTo(AppRoute.ALBUM_DETAIL)
+                                },
+                                onCreateAlbum = { name ->
+                                    viewModel.createAlbum(name)
+                                    messageState.show(context.getString(R.string.album_created_msg, name))
+                                },
+                                onRenameAlbum = { id, newName ->
+                                    viewModel.renameAlbum(id, newName)
+                                    messageState.show(context.getString(R.string.album_renamed_msg))
+                                },
+                                onMoveAlbum = viewModel::moveAlbum,
+                                onDeleteAlbum = { id ->
+                                    viewModel.deleteAlbum(id)
+                                    messageState.show(context.getString(R.string.album_deleted_msg))
+                                }
+                            )
+                            MemoryTab.SHARE -> {
+                                val isShareActive = selectedTab == MemoryTab.SHARE
+                                DisposableEffect(isShareActive, hasNearbyPermissions) {
+                                    if (isShareActive && hasNearbyPermissions) viewModel.startNearbyDiscovery()
+                                    onDispose {
+                                        if (isShareActive) viewModel.stopNearbyDiscovery()
+                                    }
+                                }
+                                ShareTabScreen(
+                                    shareQueue = shareQueue,
+                                    nearbyPhones = nearbyPhones,
+                                    isDiscovering = isDiscoveringPhones,
+                                    hasNearbyPermissions = hasNearbyPermissions,
+                                    onRequestNearbyPermissions = {
+                                        nearbyPermissionLauncher.launch(viewModel.shareManager.requiredPermissions())
+                                    },
+                                    onChangeSelection = {
+                                        selectedTab = MemoryTab.PHOTOS
+                                    },
+                                    onSelectPhone = {
+                                        if (shareQueue.isNotEmpty()) {
+                                            navigateTo(AppRoute.QR_SCAN)
+                                        } else {
+                                            messageState.show(context.getString(R.string.share_none_selected_body))
+                                        }
+                                    },
+                                    onScanQr = { navigateTo(AppRoute.QR_SCAN) },
+                                    onReceiveOnThisPhone = {
+                                        viewModel.startReceiveSession()
+                                        navigateTo(AppRoute.RECEIVE)
+                                    },
+                                    onShareOtherApps = {
+                                        ShareAppHelper.launchShareMedia(
+                                            context,
+                                            shareQueue,
+                                            context.getString(R.string.share_other_apps_button)
+                                        )
+                                    },
+                                    onOpenShareApp = { navigateTo(AppRoute.SHARE_APP) },
+                                    onOpenSettings = { navigateTo(AppRoute.SETTINGS) },
+                                    shareSaveFolder = shareSaveFolder,
+                                    onShareSaveFolderChange = viewModel::setShareSaveFolder
+                                )
+                            }
                         }
                     }
 
@@ -679,7 +1000,11 @@ private fun MemoryMainContent(
                     if (!isSelectionActive) {
                         FloatingBottomBar(
                             selectedTab = selectedTab,
-                            onTabSelected = { selectedTab = it },
+                            onTabSelected = { tab ->
+                                selectedTab = tab
+                                val page = tabs.indexOf(tab).coerceAtLeast(0)
+                                scope.launch { pagerState.animateScrollToPage(page) }
+                            },
                             modifier = Modifier.align(Alignment.BottomCenter)
                         )
                     }
@@ -694,6 +1019,7 @@ private fun MemoryMainContent(
                     val isPlacesRoot = target is OpenAlbum.Auto && target.type == AutoAlbumType.PLACES
                     val detailItems = when (target) {
                         is OpenAlbum.Auto -> autoAlbums.firstOrNull { it.type == target.type }?.items.orEmpty()
+                        is OpenAlbum.Folder -> deviceFolders.firstOrNull { it.folderKey == target.folderKey }?.items.orEmpty()
                         is OpenAlbum.Custom -> albumItemsMap[target.albumId].orEmpty()
                         is OpenAlbum.City -> citiesMap.firstOrNull { it.first == target.cityName }?.second.orEmpty()
                         is OpenAlbum.Story -> stories.firstOrNull { it.id == target.storyId }?.items.orEmpty()
@@ -705,6 +1031,69 @@ private fun MemoryMainContent(
                         showCityList = isPlacesRoot,
                         columns = customize.photosPerRow,
                         cornerStyle = customize.cornerStyle,
+                        gridDensity = customize.gridDensity,
+                        customize = customize,
+                        favouriteIds = favouriteIds,
+                        selectedIds = albumDetailSelectedIds,
+                        onSelectionChange = { albumDetailSelectedIds = it },
+                        onSelectionShare = {
+                            val targets = detailItems.filter { it.id in albumDetailSelectedIds }
+                            if (targets.isNotEmpty()) {
+                                ShareAppHelper.launchShareMedia(
+                                    context,
+                                    targets,
+                                    context.getString(R.string.share_other_apps_button)
+                                )
+                            }
+                            albumDetailSelectedIds = emptySet()
+                        },
+                        onSelectionAddToAlbum = {
+                            val targets = detailItems.filter { it.id in albumDetailSelectedIds }
+                            if (targets.isNotEmpty()) {
+                                albumPickerOverrideTargets = targets
+                                showAlbumPicker = true
+                            }
+                        },
+                        onSelectionFavourite = {
+                            val targets = detailItems.filter { it.id in albumDetailSelectedIds }
+                            targets.forEach { viewModel.setFavourite(it, true) }
+                            messageState.show(context.getString(R.string.selection_fav_added_msg, targets.size))
+                            albumDetailSelectedIds = emptySet()
+                        },
+                        onSelectionCleanMetadata = {
+                            val targets = detailItems.filter { it.id in albumDetailSelectedIds }
+                            if (targets.isNotEmpty()) bulkScrubTargets = targets
+                        },
+                        onSelectionRemoveFromAlbum = if (target is OpenAlbum.Custom) {
+                            {
+                                val toRemove = albumDetailSelectedIds.toList()
+                                toRemove.forEach { viewModel.removeItemFromAlbum(target.albumId, it) }
+                                albumDetailSelectedIds = emptySet()
+                                messageState.show(context.getString(R.string.album_removed_msg))
+                            }
+                        } else null,
+                        onSelectionDelete = {
+                            val targets = detailItems.filter { it.id in albumDetailSelectedIds }
+                            albumDetailSelectedIds = emptySet()
+                            startSafeTrashFlow(targets)
+                        },
+                        onStartSlideshow = {
+                            val ordered = MediaDateGrouper.sortItems(detailItems, customize.sortOrder)
+                            if (ordered.isNotEmpty()) {
+                                viewerItems = ordered
+                                viewerStartIndex = 0
+                                viewerStartMediaId = ordered.first().id
+                                viewerLastViewedMediaId = ordered.first().id
+                                viewerOpenedFromAlbum = true
+                                viewerStartInSlideshow = true
+                                viewerSourceBounds = null
+                                viewerOpen = true
+                            }
+                        },
+                        onGridDensityChange = viewModel::setGridDensity,
+                        mediaRevision = mediaRevision,
+                        scrollToMediaId = albumScrollToMediaId,
+                        onScrollToMediaHandled = { albumScrollToMediaId = null },
                         onOpenCity = { cityName ->
                             openAlbumStack.add(OpenAlbum.City(cityName))
                         },
@@ -712,6 +1101,9 @@ private fun MemoryMainContent(
                             viewerItems = detailItems
                             viewerStartIndex = idx
                             viewerStartMediaId = detailItems.getOrNull(idx)?.id
+                            viewerLastViewedMediaId = viewerStartMediaId
+                            viewerOpenedFromAlbum = true
+                            viewerStartInSlideshow = false
                             viewerSourceBounds = null
                             viewerOpen = true
                         },
@@ -720,6 +1112,9 @@ private fun MemoryMainContent(
                             viewerItems = orderedItems
                             viewerStartIndex = resolvedIndex
                             viewerStartMediaId = item.id
+                            viewerLastViewedMediaId = item.id
+                            viewerOpenedFromAlbum = true
+                            viewerStartInSlideshow = false
                             viewerSourceBounds = null
                             viewerOpen = true
                         },
@@ -778,7 +1173,9 @@ private fun MemoryMainContent(
                 onBack = {
                     viewModel.finishShareSession()
                     navigateBack()
-                }
+                },
+                shareSaveFolder = shareSaveFolder,
+                onShareSaveFolderChange = viewModel::setShareSaveFolder
             )
 
             AppRoute.QR_SCAN -> QrScannerScreen(
@@ -850,11 +1247,7 @@ private fun MemoryMainContent(
                 onDecryptPreview = viewModel::decryptVaultPreview,
                 onCreateLockedAlbum = viewModel::createVaultAlbum,
                 onMoveOutItem = { entry ->
-                    viewModel.moveOutFromVault(entry) { restored ->
-                        if (restored > 0) {
-                            messageState.show(context.getString(R.string.vault_moved_out_msg, restored))
-                        }
-                    }
+                    viewModel.moveOutFromVault(entry) {}
                 },
                 onAddPhotosAndVideos = {
                     selectedTab = MemoryTab.PHOTOS
@@ -865,7 +1258,6 @@ private fun MemoryMainContent(
                 onLockAndExit = {
                     viewModel.lockVault()
                     popVaultScreens()
-                    messageState.show(context.getString(R.string.vault_locked_msg))
                 }
             )
 
@@ -879,39 +1271,24 @@ private fun MemoryMainContent(
                     } else {
                         val activity = fragmentActivity
                         val masterKey = viewModel.getVaultMasterKeyCopyForBiometric()
-                        when {
-                            biometricAvailability != BiometricAvailability.AVAILABLE -> {
-                                messageState.show(
-                                    context.getString(
-                                        if (biometricAvailability == BiometricAvailability.NONE_ENROLLED) {
-                                            R.string.app_lock_fp_none_enrolled
-                                        } else {
-                                            R.string.app_lock_fp_unavailable
-                                        }
-                                    )
-                                )
-                            }
-                            activity == null || masterKey == null -> {
-                                messageState.show(context.getString(R.string.app_lock_fp_unavailable))
-                            }
-                            else -> {
-                                BiometricAuthHelper.authenticateAndEncrypt(
-                                    activity = activity,
-                                    alias = BiometricAuthHelper.ALIAS_VAULT_BIO,
-                                    title = context.getString(R.string.vault_fp_title),
-                                    subtitle = context.getString(R.string.vault_fp_sub),
-                                    negativeLabel = context.getString(R.string.action_cancel),
-                                    plainBytes = masterKey,
-                                    onSuccess = { blob ->
-                                        masterKey.fill(0)
-                                        viewModel.saveVaultBiometricBlob(blob)
-                                    },
-                                    onError = { msg ->
-                                        masterKey.fill(0)
-                                        messageState.show(msg)
-                                    }
-                                )
-                            }
+                        if (biometricAvailability == BiometricAvailability.AVAILABLE &&
+                            activity != null && masterKey != null
+                        ) {
+                            BiometricAuthHelper.authenticateAndEncrypt(
+                                activity = activity,
+                                alias = BiometricAuthHelper.ALIAS_VAULT_BIO,
+                                title = context.getString(R.string.vault_fp_title),
+                                subtitle = context.getString(R.string.vault_fp_sub),
+                                negativeLabel = context.getString(R.string.action_cancel),
+                                plainBytes = masterKey,
+                                onSuccess = { blob ->
+                                    masterKey.fill(0)
+                                    viewModel.saveVaultBiometricBlob(blob)
+                                },
+                                onError = { _ ->
+                                    masterKey.fill(0)
+                                }
+                            )
                         }
                     }
                 },
@@ -923,16 +1300,12 @@ private fun MemoryMainContent(
                         wrongCurrentMsg = context.getString(R.string.pin_wrong_current_msg),
                         invalidMsg = context.getString(R.string.pin_invalid_msg)
                     ) { err ->
-                        if (err == null) {
-                            messageState.show(context.getString(R.string.pin_changed_msg))
-                        }
                         onResult(err)
                     }
                 },
                 onLockImmediately = {
                     viewModel.lockVault()
                     popVaultScreens()
-                    messageState.show(context.getString(R.string.vault_locked_msg))
                 },
                 onBack = { navigateBack() }
             )
@@ -969,6 +1342,10 @@ private fun MemoryMainContent(
             )
 
             AppRoute.PERMISSIONS -> AppPermissionsScreen(
+                onPermissionsChanged = viewModel::refreshMediaAccess,
+                onShowMessage = { text, actionLabel, onAction ->
+                    messageState.show(text, actionLabel, onAction)
+                },
                 onBack = { navigateBack() }
             )
 
@@ -1127,6 +1504,15 @@ private fun MemoryMainContent(
                 onSelectCornerStyle = viewModel::setCornerStyle,
                 onToggleShowPlaceNames = viewModel::setShowPlaceNames,
                 onToggleShowVideoLength = viewModel::setShowVideoLength,
+                onToggleAmoledBlack = viewModel::setAmoledBlack,
+                onSelectTileSpacing = viewModel::setTileSpacing,
+                onSelectTileAspect = viewModel::setTileAspect,
+                onSelectSortOrder = viewModel::setSortOrder,
+                onToggleShowFilenames = viewModel::setShowFilenames,
+                onToggleShowFavouriteBadge = viewModel::setShowFavouriteBadge,
+                onToggleShowItemCounts = viewModel::setShowItemCounts,
+                onSelectSlideshowInterval = viewModel::setSlideshowIntervalSec,
+                onToggleSlideshowLoop = viewModel::setSlideshowLoop,
                 onReset = viewModel::resetCustomize,
                 onBack = { navigateBack() },
                 onShowMessage = { msg -> messageState.show(msg) }
@@ -1188,11 +1574,31 @@ private fun MemoryMainContent(
                 sourceBounds = viewerSourceBounds,
                 favouriteIds = favouriteIds,
                 placeNames = placeNames,
+                mediaRevision = mediaRevision,
                 onSetFavourite = viewModel::setFavourite,
                 onDeleteItem = { item -> startSafeTrashFlow(listOf(item)) },
                 onEditItem = { item -> editingItem = item },
+                onRequestRotateJpeg = { item, delta -> startJpegRotateFlow(item, delta) },
+                onSaveRotatedCopy = { item, delta ->
+                    scope.launch {
+                        val savedName = MediaExifAndRotationHelper.saveRotatedStaticCopy(context, item, delta)
+                        if (savedName != null) {
+                            viewModel.reloadMedia()
+                            messageState.show(context.getString(R.string.rotate_copy_saved_msg, savedName))
+                        } else {
+                            messageState.show(context.getString(R.string.rotate_copy_failed_msg))
+                        }
+                    }
+                },
+                slideshowIntervalSec = customize.slideshowIntervalSec,
+                slideshowLoop = customize.slideshowLoop,
+                startInSlideshow = viewerStartInSlideshow,
+                onScrubMetadataCopy = { item -> startMetadataCleanCopy(listOf(item)) },
+                onScrubMetadataInPlace = { item -> startMetadataOverwriteFlow(listOf(item)) },
+                onCurrentMediaChanged = { id -> viewerLastViewedMediaId = id },
                 onShareAnotherPhone = { item ->
                     viewerOpen = false
+                    viewerStartInSlideshow = false
                     viewModel.setShareQueue(listOf(item))
                     selectedTab = MemoryTab.SHARE
                     backStack.clear()
@@ -1209,7 +1615,18 @@ private fun MemoryMainContent(
                 onShowMessage = { text, actionLabel, onAction ->
                     messageState.show(text, actionLabel, onAction)
                 },
-                onDismiss = { viewerOpen = false }
+                onDismiss = {
+                    viewerOpen = false
+                    viewerStartInSlideshow = false
+                    val anchorId = viewerLastViewedMediaId
+                    if (anchorId != null) {
+                        if (viewerOpenedFromAlbum) {
+                            albumScrollToMediaId = anchorId
+                        } else {
+                            galleryScrollToMediaId = anchorId
+                        }
+                    }
+                }
             )
         }
 
@@ -1249,22 +1666,108 @@ private fun MemoryMainContent(
         }
 
         if (showAlbumPicker) {
-            val targets = allItems.filter { it.id in selectedIds }
+            val targets = albumPickerOverrideTargets ?: allItems.filter { it.id in selectedIds }
             AlbumPickerSheet(
                 albums = customAlbums,
                 onPickAlbum = { album ->
                     showAlbumPicker = false
+                    albumPickerOverrideTargets = null
+                    albumDetailSelectedIds = emptySet()
                     viewModel.addItemsToAlbum(album.id, targets)
                     messageState.show(context.getString(R.string.album_added_msg, targets.size, album.name))
                 },
                 onCreateAndAdd = { newName ->
                     showAlbumPicker = false
+                    albumPickerOverrideTargets = null
+                    albumDetailSelectedIds = emptySet()
                     viewModel.createAlbum(newName) { newId ->
                         viewModel.addItemsToAlbum(newId, targets)
                         messageState.show(context.getString(R.string.album_added_msg, targets.size, newName))
                     }
                 },
-                onDismiss = { showAlbumPicker = false }
+                onDismiss = {
+                    showAlbumPicker = false
+                    albumPickerOverrideTargets = null
+                }
+            )
+        }
+
+        if (bulkScrubTargets.isNotEmpty()) {
+            val targetsSnapshot = bulkScrubTargets
+            val anyCanOverwrite = targetsSnapshot.any { MediaMetadataScrubber.canScrubInPlace(it) }
+            AlertDialog(
+                onDismissRequest = { bulkScrubTargets = emptyList() },
+                title = { Text(stringResource(R.string.metadata_remove_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = stringResource(R.string.metadata_remove_subtitle),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Surface(
+                            onClick = {
+                                bulkScrubTargets = emptyList()
+                                viewModel.clearSelection()
+                                albumDetailSelectedIds = emptySet()
+                                startMetadataCleanCopy(targetsSnapshot)
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("bulk_metadata_clean_copy_button")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                Text(
+                                    text = stringResource(R.string.metadata_save_clean_copy),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = stringResource(R.string.metadata_save_clean_copy_sub),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                        if (anyCanOverwrite) {
+                            Surface(
+                                onClick = {
+                                    bulkScrubTargets = emptyList()
+                                    viewModel.clearSelection()
+                                    albumDetailSelectedIds = emptySet()
+                                    startMetadataOverwriteFlow(targetsSnapshot)
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .testTag("bulk_metadata_overwrite_button")
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.metadata_overwrite_original),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.metadata_overwrite_original_sub),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { bulkScrubTargets = emptyList() }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
             )
         }
 

@@ -25,7 +25,7 @@ sealed interface GalleryRow {
         val media: MediaItem,
         val globalIndex: Int
     ) : GalleryRow {
-        override val stableKey: String = "media_${media.id}"
+        override val stableKey: String = "media_${if (media.isVideo) "v" else "i"}_${media.volumeName}_${media.id}"
     }
 }
 
@@ -43,6 +43,17 @@ object MediaDateGrouper {
 
     fun sortCanonical(items: List<MediaItem>): List<MediaItem> =
         items.sortedWith(MEDIA_COMPARATOR)
+
+    fun sortItems(items: List<MediaItem>, order: com.symbiux.memory.ui.theme.MediaSortOrder): List<MediaItem> =
+        when (order) {
+            com.symbiux.memory.ui.theme.MediaSortOrder.NEWEST -> sortCanonical(items)
+            com.symbiux.memory.ui.theme.MediaSortOrder.OLDEST ->
+                items.sortedWith(compareBy<MediaItem> { it.dateMillis }.thenBy { it.id })
+            com.symbiux.memory.ui.theme.MediaSortOrder.NAME_ASC ->
+                items.sortedWith(compareBy<MediaItem> { it.displayName.lowercase(Locale.getDefault()) }.thenByDescending { it.dateMillis })
+            com.symbiux.memory.ui.theme.MediaSortOrder.SIZE_DESC ->
+                items.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenByDescending { it.dateMillis })
+        }
 
     fun formatScrollbarDate(date: LocalDate?): String =
         date?.format(scrollbarDateFormatter) ?: "Unknown"
@@ -154,5 +165,94 @@ object MediaDateGrouper {
         return result
     }
 
+    // Groups items into bold Year headers + compact Month summary tiles for Month view.
+    fun groupByYearAndMonth(
+        items: List<MediaItem>,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        unknownLabel: String = "Unknown"
+    ): List<MonthGridRow> {
+        if (items.isEmpty()) return emptyList()
+        val sorted = sortCanonical(items)
+        val monthShortFmt = DateTimeFormatter.ofPattern("MMM", Locale.getDefault())
+
+        val byYear = LinkedHashMap<Int, LinkedHashMap<Int, MutableList<MediaItem>>>()
+        val unknownItems = mutableListOf<MediaItem>()
+
+        sorted.forEach { item ->
+            if (item.dateMillis <= 0L) {
+                unknownItems.add(item)
+            } else {
+                val date = Instant.ofEpochMilli(item.dateMillis).atZone(zoneId).toLocalDate()
+                byYear.getOrPut(date.year) { LinkedHashMap() }
+                    .getOrPut(date.monthValue) { mutableListOf() }
+                    .add(item)
+            }
+        }
+
+        val rows = ArrayList<MonthGridRow>()
+        byYear.keys.sortedDescending().forEach { year ->
+            val months = byYear.getValue(year)
+            val yearTotal = months.values.sumOf { it.size }
+            rows.add(MonthGridRow.YearHeader(year = year, itemCount = yearTotal))
+            months.keys.sortedDescending().forEach { month ->
+                val list = months.getValue(month)
+                val first = list.first()
+                val label = LocalDate.of(year, month, 1).format(monthShortFmt)
+                rows.add(
+                    MonthGridRow.MonthTile(
+                        key = "month_${year}_$month",
+                        year = year,
+                        month = month,
+                        label = label,
+                        itemCount = list.size,
+                        coverItem = first,
+                        firstMediaId = first.id
+                    )
+                )
+            }
+        }
+        if (unknownItems.isNotEmpty()) {
+            val first = unknownItems.first()
+            rows.add(MonthGridRow.YearHeader(year = 0, itemCount = unknownItems.size, labelOverride = unknownLabel))
+            rows.add(
+                MonthGridRow.MonthTile(
+                    key = "month_unknown",
+                    year = 0,
+                    month = 0,
+                    label = unknownLabel,
+                    itemCount = unknownItems.size,
+                    coverItem = first,
+                    firstMediaId = first.id
+                )
+            )
+        }
+        return rows
+    }
+
     const val UNKNOWN_PLACE = "No location"
+}
+
+// Rows rendered inside the compact Month view (full-span year header + 3-column month tiles).
+sealed interface MonthGridRow {
+    val stableKey: String
+
+    data class YearHeader(
+        val year: Int,
+        val itemCount: Int,
+        val labelOverride: String? = null
+    ) : MonthGridRow {
+        override val stableKey: String = "year_${labelOverride ?: year}"
+    }
+
+    data class MonthTile(
+        val key: String,
+        val year: Int,
+        val month: Int,
+        val label: String,
+        val itemCount: Int,
+        val coverItem: MediaItem?,
+        val firstMediaId: Long
+    ) : MonthGridRow {
+        override val stableKey: String = key
+    }
 }
