@@ -2,6 +2,7 @@ package com.symbiux.memory.data
 
 import android.content.Context
 import com.symbiux.memory.data.db.MemoryDatabase
+import com.symbiux.memory.data.security.AppLockKeyManager
 import com.symbiux.memory.data.security.DatabaseKeyManager
 import com.symbiux.memory.data.security.KeyLoadResult
 import com.symbiux.memory.data.share.NearbyShareManager
@@ -23,7 +24,8 @@ sealed interface StorageState {
         val repository: MemoryRepository,
         val trashManager: TrashManager,
         val vaultKeyManager: VaultKeyManager,
-        val vaultManager: VaultManager
+        val vaultManager: VaultManager,
+        val appLockKeyManager: AppLockKeyManager
     ) : StorageState
     data class Error(val reason: String) : StorageState
 }
@@ -74,6 +76,7 @@ class MemoryAppContainer(private val appContext: Context) {
                             trashDao = db.trashDao()
                         )
                         val vaultKeyManager = VaultKeyManager(coreDao = db.coreDao())
+                        val appLockKeyManager = AppLockKeyManager(coreDao = db.coreDao())
                         val vaultManager = VaultManager(
                             context = appContext,
                             vaultDao = db.vaultDao()
@@ -81,7 +84,7 @@ class MemoryAppContainer(private val appContext: Context) {
                         // Reconcile any interrupted Trash or Vault copy/restore left by a sudden crash.
                         runCatching { trashManager.reconcileOnStartup() }
                         runCatching { vaultManager.reconcileOnStartup() }
-                        StorageState.Ready(db, repo, trashManager, vaultKeyManager, vaultManager)
+                        StorageState.Ready(db, repo, trashManager, vaultKeyManager, vaultManager, appLockKeyManager)
                     }
                 }
             } catch (e: Exception) {

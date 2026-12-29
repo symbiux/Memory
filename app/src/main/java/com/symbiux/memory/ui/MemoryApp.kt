@@ -2,9 +2,11 @@ package com.symbiux.memory.ui
 
 import android.app.Activity
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,8 +28,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,6 +55,8 @@ import com.symbiux.memory.data.albums.AutoAlbumType
 import com.symbiux.memory.data.db.TrashItemEntity
 import com.symbiux.memory.data.media.MediaItem
 import com.symbiux.memory.data.media.MediaPermissionHelper
+import com.symbiux.memory.data.security.BiometricAuthHelper
+import com.symbiux.memory.data.security.BiometricAvailability
 import com.symbiux.memory.data.share.ShareAppHelper
 import com.symbiux.memory.data.trash.PrepareTrashResult
 import com.symbiux.memory.data.db.VaultItemEntity
@@ -65,12 +71,16 @@ import com.symbiux.memory.ui.screens.AlbumDetailScreen
 import com.symbiux.memory.ui.screens.AlbumPickerSheet
 import com.symbiux.memory.ui.screens.AlbumsScreen
 import com.symbiux.memory.ui.screens.AppIconScreen
+import com.symbiux.memory.ui.screens.AppLockScreen
+import com.symbiux.memory.ui.screens.AppLockScreenMode
 import com.symbiux.memory.ui.screens.AppPermissionsScreen
+import com.symbiux.memory.ui.screens.AppSettingsScreen
 import com.symbiux.memory.ui.screens.CleanUpScreen
 import com.symbiux.memory.ui.screens.CustomizeScreen
 import com.symbiux.memory.ui.screens.DatabaseErrorScreen
 import com.symbiux.memory.ui.screens.EncryptedBackupScreen
 import com.symbiux.memory.ui.screens.EncryptionSettingsScreen
+import com.symbiux.memory.ui.screens.FingerprintSettingsScreen
 import com.symbiux.memory.ui.screens.FirstTimeGuideScreen
 import com.symbiux.memory.ui.screens.GalleryScreen
 import com.symbiux.memory.ui.screens.LicencesScreen
@@ -80,12 +90,14 @@ import com.symbiux.memory.ui.screens.OpenAlbum
 import com.symbiux.memory.ui.screens.PhotoEditorScreen
 import com.symbiux.memory.ui.screens.QrScannerScreen
 import com.symbiux.memory.ui.screens.ReceiveScreen
+import com.symbiux.memory.ui.screens.SecuritySettingsScreen
 import com.symbiux.memory.ui.screens.SettingsAndAboutScreen
 import com.symbiux.memory.ui.screens.ShareAppScreen
 import com.symbiux.memory.ui.screens.ShareTabScreen
 import com.symbiux.memory.ui.screens.TransferProgressScreen
 import com.symbiux.memory.ui.screens.TrashScreen
 import com.symbiux.memory.ui.screens.VaultScreen
+import com.symbiux.memory.ui.screens.VaultSettingsScreen
 import com.symbiux.memory.ui.screens.VaultUnlockScreen
 import com.symbiux.memory.ui.screens.VideoEditorScreen
 import com.symbiux.memory.ui.theme.CustomizeSettings
@@ -104,10 +116,15 @@ enum class AppRoute {
     SHARE_APP,
     VAULT_UNLOCK,
     VAULT_HOME,
+    VAULT_SETTINGS,
     ENCRYPTION,
     BACKUP,
     PERMISSIONS,
     SETTINGS,
+    APP_SETTINGS,
+    SECURITY,
+    APP_LOCK_FINGERPRINT,
+    APP_LOCK_SETUP,
     CUSTOMIZE,
     APP_ICON,
     TRASH,
@@ -123,12 +140,14 @@ fun MemoryApp(viewModel: MemoryViewModel) {
     val onboardingCompleted by viewModel.onboardingCompleted.collectAsStateWithLifecycle()
     val onboardingStep by viewModel.onboardingStep.collectAsStateWithLifecycle()
 
+    val appLockReady by viewModel.appLockReady.collectAsStateWithLifecycle()
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> viewModel.refreshMediaAccess()
-                Lifecycle.Event.ON_STOP -> viewModel.lockVault()
+                Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
                 else -> Unit
             }
         }
@@ -144,18 +163,22 @@ fun MemoryApp(viewModel: MemoryViewModel) {
                 onRetry = viewModel::retryStorageOpen
             )
             is StorageState.Ready -> {
-                when (onboardingCompleted) {
-                    null -> LoadingScreen()
-                    false -> FirstTimeGuideScreen(
-                        currentStep = onboardingStep,
-                        onStepChange = viewModel::setOnboardingStep,
-                        onComplete = {
-                            viewModel.completeOnboarding()
-                            viewModel.refreshMediaAccess()
-                        },
-                        onPermissionResult = viewModel::refreshMediaAccess
-                    )
-                    true -> MemoryMainContent(viewModel = viewModel, customize = customize)
+                if (!appLockReady) {
+                    LoadingScreen()
+                } else {
+                    when (onboardingCompleted) {
+                        null -> LoadingScreen()
+                        false -> FirstTimeGuideScreen(
+                            currentStep = onboardingStep,
+                            onStepChange = viewModel::setOnboardingStep,
+                            onComplete = {
+                                viewModel.completeOnboarding()
+                                viewModel.refreshMediaAccess()
+                            },
+                            onPermissionResult = viewModel::refreshMediaAccess
+                        )
+                        true -> MemoryMainContent(viewModel = viewModel, customize = customize)
+                    }
                 }
             }
         }
@@ -200,6 +223,15 @@ private fun MemoryMainContent(
     val vaultAlbums by viewModel.vaultAlbums.collectAsStateWithLifecycle()
     val vaultLockedItems by viewModel.vaultLockedItems.collectAsStateWithLifecycle()
     val vaultEncryptProgress by viewModel.vaultEncryptProgress.collectAsStateWithLifecycle()
+    val vaultFingerprintEnabled by viewModel.vaultFingerprintEnabled.collectAsStateWithLifecycle()
+    val vaultAutoLockBg by viewModel.vaultAutoLockBg.collectAsStateWithLifecycle()
+    val appLockEnabled by viewModel.appLockEnabled.collectAsStateWithLifecycle()
+    val appLockUnlocked by viewModel.appLockUnlocked.collectAsStateWithLifecycle()
+    val appLockBusy by viewModel.appLockBusy.collectAsStateWithLifecycle()
+    val appLockError by viewModel.appLockError.collectAsStateWithLifecycle()
+    val appLockLockoutSeconds by viewModel.appLockLockoutSeconds.collectAsStateWithLifecycle()
+    val appLockFingerprintEnabled by viewModel.appLockFingerprintEnabled.collectAsStateWithLifecycle()
+    val appLockAutoLockBg by viewModel.appLockAutoLockBg.collectAsStateWithLifecycle()
     val encryptionSettings by viewModel.encryptionSettings.collectAsStateWithLifecycle()
     val cleanupResult by viewModel.cleanupResult.collectAsStateWithLifecycle()
     val isScanningCleanup by viewModel.isScanningCleanup.collectAsStateWithLifecycle()
@@ -222,6 +254,9 @@ private fun MemoryMainContent(
     val activeReceiveSession by viewModel.activeReceiveSession.collectAsStateWithLifecycle()
     val transferState by viewModel.transferState.collectAsStateWithLifecycle()
 
+    val fragmentActivity = context as? FragmentActivity
+    val biometricAvailability = remember(context) { BiometricAuthHelper.availability(context) }
+
     var hasNearbyPermissions by remember { mutableStateOf(viewModel.shareManager.hasPermissions()) }
     val nearbyPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -233,13 +268,42 @@ private fun MemoryMainContent(
     }
 
     var selectedTab by rememberSaveable { mutableStateOf(MemoryTab.PHOTOS) }
-    var currentRoute by rememberSaveable { mutableStateOf(AppRoute.HOME) }
-    var openAlbum by remember { mutableStateOf<OpenAlbum?>(null) }
+    val backStack = remember { mutableStateListOf(AppRoute.HOME) }
+    val openAlbumStack = remember { mutableStateListOf<OpenAlbum>() }
+    val currentRoute = backStack.lastOrNull() ?: AppRoute.HOME
+    val openAlbum = openAlbumStack.lastOrNull()
     var showAlbumPicker by remember { mutableStateOf(false) }
+
+    fun navigateTo(route: AppRoute) {
+        if (backStack.lastOrNull() != route) {
+            backStack.add(route)
+        }
+    }
+
+    fun navigateBack() {
+        if (currentRoute == AppRoute.ALBUM_DETAIL && openAlbumStack.size > 1) {
+            openAlbumStack.removeAt(openAlbumStack.lastIndex)
+            return
+        }
+        if (currentRoute == AppRoute.ALBUM_DETAIL && openAlbumStack.isNotEmpty()) {
+            openAlbumStack.removeAt(openAlbumStack.lastIndex)
+        }
+        if (backStack.size > 1) {
+            backStack.removeAt(backStack.lastIndex)
+        }
+    }
+
+    fun popVaultScreens() {
+        backStack.removeAll {
+            it == AppRoute.VAULT_UNLOCK || it == AppRoute.VAULT_HOME || it == AppRoute.VAULT_SETTINGS
+        }
+        if (backStack.isEmpty()) backStack.add(AppRoute.HOME)
+    }
 
     var viewerOpen by remember { mutableStateOf(false) }
     var viewerItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var viewerStartIndex by remember { mutableIntStateOf(0) }
+    var viewerStartMediaId by remember { mutableStateOf<Long?>(null) }
     var viewerSourceBounds by remember { mutableStateOf<Rect?>(null) }
     var editingItem by remember { mutableStateOf<MediaItem?>(null) }
 
@@ -300,7 +364,69 @@ private fun MemoryMainContent(
 
     fun openVaultFlow() {
         viewModel.refreshVaultStatus()
-        currentRoute = if (vaultUnlocked) AppRoute.VAULT_HOME else AppRoute.VAULT_UNLOCK
+        navigateTo(if (vaultUnlocked) AppRoute.VAULT_HOME else AppRoute.VAULT_UNLOCK)
+    }
+
+    fun triggerVaultBiometricUnlock() {
+        val activity = fragmentActivity ?: run {
+            messageState.show(context.getString(R.string.app_lock_fp_unavailable))
+            return
+        }
+        scope.launch {
+            val blob = viewModel.getVaultBiometricBlob()
+            if (blob == null) {
+                viewModel.disableVaultFingerprint()
+                messageState.show(context.getString(R.string.app_lock_fp_invalidated))
+                return@launch
+            }
+            BiometricAuthHelper.authenticateAndDecrypt(
+                activity = activity,
+                alias = BiometricAuthHelper.ALIAS_VAULT_BIO,
+                title = context.getString(R.string.vault_unlock_title),
+                subtitle = context.getString(R.string.vault_use_fingerprint),
+                negativeLabel = context.getString(R.string.action_cancel),
+                blob = blob,
+                onSuccess = { key -> viewModel.unlockVaultWithBiometricKey(key) },
+                onKeyInvalidated = {
+                    viewModel.disableVaultFingerprint()
+                    messageState.show(context.getString(R.string.app_lock_fp_invalidated))
+                },
+                onError = { msg -> messageState.show(msg) }
+            )
+        }
+    }
+
+    fun triggerAppLockBiometricUnlock() {
+        val activity = fragmentActivity ?: run {
+            messageState.show(context.getString(R.string.app_lock_fp_unavailable))
+            return
+        }
+        scope.launch {
+            val blob = viewModel.getAppLockBiometricBlob()
+            if (blob == null) {
+                viewModel.disableAppLockFingerprint()
+                messageState.show(context.getString(R.string.app_lock_fp_invalidated))
+                return@launch
+            }
+            BiometricAuthHelper.authenticateAndDecrypt(
+                activity = activity,
+                alias = BiometricAuthHelper.ALIAS_APP_LOCK_BIO,
+                title = context.getString(R.string.app_lock_unlock_title),
+                subtitle = context.getString(R.string.app_lock_use_fingerprint),
+                negativeLabel = context.getString(R.string.action_cancel),
+                blob = blob,
+                onSuccess = { token ->
+                    viewModel.unlockAppWithBiometricToken(token) {
+                        messageState.show(context.getString(R.string.app_lock_fp_invalidated))
+                    }
+                },
+                onKeyInvalidated = {
+                    viewModel.disableAppLockFingerprint()
+                    messageState.show(context.getString(R.string.app_lock_fp_invalidated))
+                },
+                onError = { msg -> messageState.show(msg) }
+            )
+        }
     }
 
     fun startHideToVaultFlow(targets: List<MediaItem>) {
@@ -308,14 +434,14 @@ private fun MemoryMainContent(
         if (!vaultUnlocked) {
             pendingHideAfterUnlock = targets
             viewModel.refreshVaultStatus()
-            currentRoute = AppRoute.VAULT_UNLOCK
+            navigateTo(AppRoute.VAULT_UNLOCK)
             return
         }
         scope.launch {
             when (val prep = viewModel.prepareHideToVault(targets)) {
                 is PrepareVaultResult.VaultLocked -> {
                     pendingHideAfterUnlock = targets
-                    currentRoute = AppRoute.VAULT_UNLOCK
+                    navigateTo(AppRoute.VAULT_UNLOCK)
                 }
                 is PrepareVaultResult.NotEnoughSpace -> {
                     messageState.show(context.getString(R.string.trash_not_enough_space))
@@ -344,21 +470,19 @@ private fun MemoryMainContent(
     }
 
     // Automatically open Vault home once unlocked (and trigger queued Hide if any).
-    androidx.compose.runtime.LaunchedEffect(vaultUnlocked) {
+    LaunchedEffect(vaultUnlocked) {
         if (vaultUnlocked && currentRoute == AppRoute.VAULT_UNLOCK) {
             val queued = pendingHideAfterUnlock
             pendingHideAfterUnlock = emptyList()
-            currentRoute = if (queued.isNotEmpty()) {
-                AppRoute.HOME
-            } else {
-                AppRoute.VAULT_HOME
-            }
+            backStack.remove(AppRoute.VAULT_UNLOCK)
             if (queued.isNotEmpty()) {
                 startHideToVaultFlow(queued)
+            } else {
+                navigateTo(AppRoute.VAULT_HOME)
             }
         }
-        if (!vaultUnlocked && currentRoute == AppRoute.VAULT_HOME) {
-            currentRoute = AppRoute.HOME
+        if (!vaultUnlocked && (currentRoute == AppRoute.VAULT_HOME || currentRoute == AppRoute.VAULT_SETTINGS)) {
+            popVaultScreens()
         }
     }
 
@@ -404,6 +528,9 @@ private fun MemoryMainContent(
     Box(modifier = Modifier.fillMaxSize()) {
         when (currentRoute) {
             AppRoute.HOME -> {
+                BackHandler(enabled = !isSelectionActive && selectedTab != MemoryTab.PHOTOS) {
+                    selectedTab = MemoryTab.PHOTOS
+                }
                 Box(modifier = Modifier.fillMaxSize()) {
                     when (selectedTab) {
                         MemoryTab.PHOTOS -> GalleryScreen(
@@ -425,10 +552,19 @@ private fun MemoryMainContent(
                             onFilterChange = viewModel::setFilter,
                             onSearchQueryChange = viewModel::setSearchQuery,
                             onLoadMore = viewModel::loadNextPage,
-                            onOpenSettings = { currentRoute = AppRoute.SETTINGS },
+                            onOpenSettings = { navigateTo(AppRoute.SETTINGS) },
                             onOpenItem = { index, bounds ->
                                 viewerItems = visibleItems
                                 viewerStartIndex = index
+                                viewerStartMediaId = visibleItems.getOrNull(index)?.id
+                                viewerSourceBounds = bounds
+                                viewerOpen = true
+                            },
+                            onOpenMediaItem = { item, orderedItems, bounds ->
+                                val resolvedIndex = orderedItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                                viewerItems = orderedItems
+                                viewerStartIndex = resolvedIndex
+                                viewerStartMediaId = item.id
                                 viewerSourceBounds = bounds
                                 viewerOpen = true
                             },
@@ -472,16 +608,17 @@ private fun MemoryMainContent(
                             trashCount = activeTrashItems.size,
                             cleanupIssueCount = cleanupResult.totalIssueCount,
                             newEventCount = eventSuggestions.size,
-                            onOpenSettings = { currentRoute = AppRoute.SETTINGS },
-                            onOpenTrash = { currentRoute = AppRoute.TRASH },
+                            onOpenSettings = { navigateTo(AppRoute.SETTINGS) },
+                            onOpenTrash = { navigateTo(AppRoute.TRASH) },
                             onOpenCleanUp = {
-                                currentRoute = AppRoute.CLEAN_UP
+                                navigateTo(AppRoute.CLEAN_UP)
                                 viewModel.runCleanupScan()
                             },
-                            onOpenNewPhotos = { currentRoute = AppRoute.NEW_PHOTOS },
+                            onOpenNewPhotos = { navigateTo(AppRoute.NEW_PHOTOS) },
                             onOpenAlbum = { target ->
-                                openAlbum = target
-                                currentRoute = AppRoute.ALBUM_DETAIL
+                                openAlbumStack.clear()
+                                openAlbumStack.add(target)
+                                navigateTo(AppRoute.ALBUM_DETAIL)
                             },
                             onCreateAlbum = { name ->
                                 viewModel.createAlbum(name)
@@ -515,15 +652,15 @@ private fun MemoryMainContent(
                                 },
                                 onSelectPhone = {
                                     if (shareQueue.isNotEmpty()) {
-                                        currentRoute = AppRoute.QR_SCAN
+                                        navigateTo(AppRoute.QR_SCAN)
                                     } else {
                                         messageState.show(context.getString(R.string.share_none_selected_body))
                                     }
                                 },
-                                onScanQr = { currentRoute = AppRoute.QR_SCAN },
+                                onScanQr = { navigateTo(AppRoute.QR_SCAN) },
                                 onReceiveOnThisPhone = {
                                     viewModel.startReceiveSession()
-                                    currentRoute = AppRoute.RECEIVE
+                                    navigateTo(AppRoute.RECEIVE)
                                 },
                                 onShareOtherApps = {
                                     ShareAppHelper.launchShareMedia(
@@ -532,8 +669,8 @@ private fun MemoryMainContent(
                                         context.getString(R.string.share_other_apps_button)
                                     )
                                 },
-                                onOpenShareApp = { currentRoute = AppRoute.SHARE_APP },
-                                onOpenSettings = { currentRoute = AppRoute.SETTINGS }
+                                onOpenShareApp = { navigateTo(AppRoute.SHARE_APP) },
+                                onOpenSettings = { navigateTo(AppRoute.SETTINGS) }
                             )
                         }
                     }
@@ -552,7 +689,7 @@ private fun MemoryMainContent(
             AppRoute.ALBUM_DETAIL -> {
                 val target = openAlbum
                 if (target == null) {
-                    currentRoute = AppRoute.HOME
+                    LaunchedEffect(Unit) { navigateBack() }
                 } else {
                     val isPlacesRoot = target is OpenAlbum.Auto && target.type == AutoAlbumType.PLACES
                     val detailItems = when (target) {
@@ -569,11 +706,20 @@ private fun MemoryMainContent(
                         columns = customize.photosPerRow,
                         cornerStyle = customize.cornerStyle,
                         onOpenCity = { cityName ->
-                            openAlbum = OpenAlbum.City(cityName)
+                            openAlbumStack.add(OpenAlbum.City(cityName))
                         },
                         onOpenItem = { idx ->
                             viewerItems = detailItems
                             viewerStartIndex = idx
+                            viewerStartMediaId = detailItems.getOrNull(idx)?.id
+                            viewerSourceBounds = null
+                            viewerOpen = true
+                        },
+                        onOpenMediaItem = { item, orderedItems ->
+                            val resolvedIndex = orderedItems.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+                            viewerItems = orderedItems
+                            viewerStartIndex = resolvedIndex
+                            viewerStartMediaId = item.id
                             viewerSourceBounds = null
                             viewerOpen = true
                         },
@@ -583,17 +729,7 @@ private fun MemoryMainContent(
                                 messageState.show(context.getString(R.string.album_removed_msg))
                             }
                         } else null,
-                        onBack = {
-                            if (target is OpenAlbum.City) {
-                                openAlbum = OpenAlbum.Auto(
-                                    AutoAlbumType.PLACES,
-                                    context.getString(R.string.albums_places)
-                                )
-                            } else {
-                                openAlbum = null
-                                currentRoute = AppRoute.HOME
-                            }
-                        }
+                        onBack = { navigateBack() }
                     )
                 }
             }
@@ -614,7 +750,7 @@ private fun MemoryMainContent(
                 },
                 onRescan = viewModel::runCleanupScan,
                 onMoveToTrash = { targets -> startSafeTrashFlow(targets) },
-                onBack = { currentRoute = AppRoute.HOME }
+                onBack = { navigateBack() }
             )
 
             AppRoute.NEW_PHOTOS -> NewPhotosScreen(
@@ -628,7 +764,7 @@ private fun MemoryMainContent(
                     viewModel.dismissEventSuggestion(suggestion.fingerprint)
                     messageState.show(context.getString(R.string.new_photos_dismissed_msg))
                 },
-                onBack = { currentRoute = AppRoute.HOME }
+                onBack = { navigateBack() }
             )
 
             AppRoute.RECEIVE -> ReceiveScreen(
@@ -638,26 +774,26 @@ private fun MemoryMainContent(
                     nearbyPermissionLauncher.launch(viewModel.shareManager.requiredPermissions())
                 },
                 onRefreshSession = { viewModel.startReceiveSession() },
-                onSeeTransfer = { currentRoute = AppRoute.TRANSFER },
+                onSeeTransfer = { navigateTo(AppRoute.TRANSFER) },
                 onBack = {
                     viewModel.finishShareSession()
-                    currentRoute = AppRoute.HOME
+                    navigateBack()
                 }
             )
 
             AppRoute.QR_SCAN -> QrScannerScreen(
                 onSessionScanned = { session ->
                     if (viewModel.sendToSession(session)) {
-                        currentRoute = AppRoute.TRANSFER
+                        navigateTo(AppRoute.TRANSFER)
                     } else {
                         messageState.show(context.getString(R.string.qr_scan_invalid))
-                        currentRoute = AppRoute.HOME
+                        navigateBack()
                     }
                 },
                 onInvalidCode = {
                     messageState.show(context.getString(R.string.qr_scan_invalid))
                 },
-                onBack = { currentRoute = AppRoute.HOME }
+                onBack = { navigateBack() }
             )
 
             AppRoute.TRANSFER -> TransferProgressScreen(
@@ -665,21 +801,23 @@ private fun MemoryMainContent(
                 previewItems = shareQueue,
                 onCancel = {
                     viewModel.cancelShareTransfer()
-                    currentRoute = AppRoute.HOME
+                    backStack.removeAll { it == AppRoute.TRANSFER || it == AppRoute.QR_SCAN || it == AppRoute.RECEIVE }
+                    if (backStack.isEmpty()) backStack.add(AppRoute.HOME)
                 },
                 onDone = {
                     viewModel.finishShareSession()
-                    currentRoute = AppRoute.HOME
+                    backStack.removeAll { it == AppRoute.TRANSFER || it == AppRoute.QR_SCAN || it == AppRoute.RECEIVE }
+                    if (backStack.isEmpty()) backStack.add(AppRoute.HOME)
                 }
             )
 
             AppRoute.SHARE_APP -> ShareAppScreen(
                 onOpenNearbyUpdate = {
                     viewModel.startReceiveSession()
-                    currentRoute = AppRoute.RECEIVE
+                    navigateTo(AppRoute.RECEIVE)
                 },
                 onShowMessage = { msg -> messageState.show(msg) },
-                onBack = { currentRoute = AppRoute.HOME }
+                onBack = { navigateBack() }
             )
 
             AppRoute.VAULT_UNLOCK -> VaultUnlockScreen(
@@ -688,6 +826,8 @@ private fun MemoryMainContent(
                 errorMessage = vaultError,
                 lockoutSeconds = vaultLockoutSeconds,
                 generatedRecoveryCode = vaultRecoveryCode,
+                fingerprintEnabled = vaultFingerprintEnabled && biometricAvailability == BiometricAvailability.AVAILABLE,
+                onBiometricUnlock = { triggerVaultBiometricUnlock() },
                 onSetupPin = viewModel::setupVaultPin,
                 onConfirmRecoverySaved = viewModel::confirmRecoverySaved,
                 onUnlockPin = { pin ->
@@ -699,7 +839,7 @@ private fun MemoryMainContent(
                 onClearError = viewModel::clearVaultError,
                 onClose = {
                     pendingHideAfterUnlock = emptyList()
-                    currentRoute = AppRoute.HOME
+                    navigateBack()
                 }
             )
 
@@ -718,13 +858,83 @@ private fun MemoryMainContent(
                 },
                 onAddPhotosAndVideos = {
                     selectedTab = MemoryTab.PHOTOS
-                    currentRoute = AppRoute.HOME
+                    backStack.clear()
+                    backStack.add(AppRoute.HOME)
                 },
+                onOpenVaultSettings = { navigateTo(AppRoute.VAULT_SETTINGS) },
                 onLockAndExit = {
                     viewModel.lockVault()
-                    currentRoute = AppRoute.HOME
+                    popVaultScreens()
                     messageState.show(context.getString(R.string.vault_locked_msg))
                 }
+            )
+
+            AppRoute.VAULT_SETTINGS -> VaultSettingsScreen(
+                fingerprintEnabled = vaultFingerprintEnabled,
+                autoLockOnBackground = vaultAutoLockBg,
+                isBusy = vaultBusy,
+                onToggleFingerprint = { enable ->
+                    if (!enable) {
+                        viewModel.disableVaultFingerprint()
+                    } else {
+                        val activity = fragmentActivity
+                        val masterKey = viewModel.getVaultMasterKeyCopyForBiometric()
+                        when {
+                            biometricAvailability != BiometricAvailability.AVAILABLE -> {
+                                messageState.show(
+                                    context.getString(
+                                        if (biometricAvailability == BiometricAvailability.NONE_ENROLLED) {
+                                            R.string.app_lock_fp_none_enrolled
+                                        } else {
+                                            R.string.app_lock_fp_unavailable
+                                        }
+                                    )
+                                )
+                            }
+                            activity == null || masterKey == null -> {
+                                messageState.show(context.getString(R.string.app_lock_fp_unavailable))
+                            }
+                            else -> {
+                                BiometricAuthHelper.authenticateAndEncrypt(
+                                    activity = activity,
+                                    alias = BiometricAuthHelper.ALIAS_VAULT_BIO,
+                                    title = context.getString(R.string.vault_fp_title),
+                                    subtitle = context.getString(R.string.vault_fp_sub),
+                                    negativeLabel = context.getString(R.string.action_cancel),
+                                    plainBytes = masterKey,
+                                    onSuccess = { blob ->
+                                        masterKey.fill(0)
+                                        viewModel.saveVaultBiometricBlob(blob)
+                                    },
+                                    onError = { msg ->
+                                        masterKey.fill(0)
+                                        messageState.show(msg)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                },
+                onToggleAutoLock = viewModel::setVaultAutoLockBg,
+                onChangePin = { currentPin, newPin, onResult ->
+                    viewModel.changeVaultPin(
+                        currentPin = currentPin,
+                        newPin = newPin,
+                        wrongCurrentMsg = context.getString(R.string.pin_wrong_current_msg),
+                        invalidMsg = context.getString(R.string.pin_invalid_msg)
+                    ) { err ->
+                        if (err == null) {
+                            messageState.show(context.getString(R.string.pin_changed_msg))
+                        }
+                        onResult(err)
+                    }
+                },
+                onLockImmediately = {
+                    viewModel.lockVault()
+                    popVaultScreens()
+                    messageState.show(context.getString(R.string.vault_locked_msg))
+                },
+                onBack = { navigateBack() }
             )
 
             AppRoute.ENCRYPTION -> {
@@ -743,7 +953,7 @@ private fun MemoryMainContent(
                     onToggleWhatsApp = viewModel::setEncryptWhatsApp,
                     onToggleDownloads = viewModel::setEncryptDownloads,
                     onSetRemoveAfterBackup = viewModel::setRemoveOriginalsAfterBackup,
-                    onBack = { currentRoute = AppRoute.SETTINGS }
+                    onBack = { navigateBack() }
                 )
             }
 
@@ -755,11 +965,11 @@ private fun MemoryMainContent(
                 onCreateBackup = viewModel::createEncryptedBackup,
                 onRestoreBackup = viewModel::restoreEncryptedBackup,
                 onShowMessage = { msg -> messageState.show(msg) },
-                onBack = { currentRoute = AppRoute.SETTINGS }
+                onBack = { navigateBack() }
             )
 
             AppRoute.PERMISSIONS -> AppPermissionsScreen(
-                onBack = { currentRoute = AppRoute.SETTINGS }
+                onBack = { navigateBack() }
             )
 
             AppRoute.APP_ICON -> AppIconScreen(
@@ -768,7 +978,7 @@ private fun MemoryMainContent(
                     viewModel.setAppIconOption(option)
                     messageState.show(context.getString(R.string.app_icon_saved_msg, option.title))
                 },
-                onBack = { currentRoute = AppRoute.CUSTOMIZE }
+                onBack = { navigateBack() }
             )
 
             AppRoute.SETTINGS -> SettingsAndAboutScreen(
@@ -778,29 +988,139 @@ private fun MemoryMainContent(
                 lastBackupMillis = lastBackupMillis,
                 lastBackupCount = lastBackupCount,
                 onSaveTestNote = viewModel::saveTestNote,
-                onOpenCustomize = { currentRoute = AppRoute.CUSTOMIZE },
+                onOpenCustomize = { navigateTo(AppRoute.CUSTOMIZE) },
                 onOpenCleanUp = {
-                    currentRoute = AppRoute.CLEAN_UP
+                    navigateTo(AppRoute.CLEAN_UP)
                     viewModel.runCleanupScan()
                 },
-                onOpenNewPhotos = { currentRoute = AppRoute.NEW_PHOTOS },
-                onOpenTrash = { currentRoute = AppRoute.TRASH },
-                onOpenEncryption = { currentRoute = AppRoute.ENCRYPTION },
-                onOpenBackup = { currentRoute = AppRoute.BACKUP },
-                onOpenPermissions = { currentRoute = AppRoute.PERMISSIONS },
-                onOpenShareApp = { currentRoute = AppRoute.SHARE_APP },
-                onOpenAbout = { currentRoute = AppRoute.ABOUT },
-                onOpenDebugNearby = { currentRoute = AppRoute.DEBUG_NEARBY },
-                onBack = { currentRoute = AppRoute.HOME },
+                onOpenNewPhotos = { navigateTo(AppRoute.NEW_PHOTOS) },
+                onOpenTrash = { navigateTo(AppRoute.TRASH) },
+                onOpenAppSettings = { navigateTo(AppRoute.APP_SETTINGS) },
+                onOpenEncryption = { navigateTo(AppRoute.ENCRYPTION) },
+                onOpenBackup = { navigateTo(AppRoute.BACKUP) },
+                onOpenPermissions = { navigateTo(AppRoute.PERMISSIONS) },
+                onOpenShareApp = { navigateTo(AppRoute.SHARE_APP) },
+                onOpenAbout = { navigateTo(AppRoute.ABOUT) },
+                onOpenDebugNearby = { navigateTo(AppRoute.DEBUG_NEARBY) },
+                onBack = { navigateBack() },
                 onShowMessage = { text, actionLabel, onAction ->
                     messageState.show(text, actionLabel, onAction)
                 }
             )
 
+            AppRoute.APP_SETTINGS -> AppSettingsScreen(
+                appLockEnabled = appLockEnabled,
+                onOpenSecurity = { navigateTo(AppRoute.SECURITY) },
+                onOpenEncryption = { navigateTo(AppRoute.ENCRYPTION) },
+                onOpenBackup = { navigateTo(AppRoute.BACKUP) },
+                onOpenPermissions = { navigateTo(AppRoute.PERMISSIONS) },
+                onBack = { navigateBack() }
+            )
+
+            AppRoute.SECURITY -> SecuritySettingsScreen(
+                appLockEnabled = appLockEnabled,
+                appLockFingerprintEnabled = appLockFingerprintEnabled,
+                autoLockOnBackground = appLockAutoLockBg,
+                onEnableAppLock = { navigateTo(AppRoute.APP_LOCK_SETUP) },
+                onDisableAppLock = { currentPin, onResult ->
+                    viewModel.disableAppLock(
+                        currentPin = currentPin,
+                        wrongCurrentMsg = context.getString(R.string.pin_wrong_current_msg)
+                    ) { err ->
+                        if (err == null) {
+                            messageState.show(context.getString(R.string.security_app_lock_off))
+                        }
+                        onResult(err)
+                    }
+                },
+                onChangeAppLockPin = { currentPin, newPin, onResult ->
+                    viewModel.changeAppLockPin(
+                        currentPin = currentPin,
+                        newPin = newPin,
+                        wrongCurrentMsg = context.getString(R.string.pin_wrong_current_msg),
+                        invalidMsg = context.getString(R.string.pin_invalid_msg)
+                    ) { err ->
+                        if (err == null) {
+                            messageState.show(context.getString(R.string.pin_changed_msg))
+                        }
+                        onResult(err)
+                    }
+                },
+                onToggleAutoLock = viewModel::setAppLockAutoLockBg,
+                onLockAppNow = { viewModel.lockApp() },
+                onOpenFingerprintSettings = { navigateTo(AppRoute.APP_LOCK_FINGERPRINT) },
+                onBack = { navigateBack() }
+            )
+
+            AppRoute.APP_LOCK_FINGERPRINT -> FingerprintSettingsScreen(
+                appLockEnabled = appLockEnabled,
+                fingerprintEnabled = appLockFingerprintEnabled,
+                availability = biometricAvailability,
+                isBusy = appLockBusy,
+                onToggleFingerprint = { enable ->
+                    if (!enable) {
+                        viewModel.disableAppLockFingerprint()
+                    } else {
+                        val activity = fragmentActivity
+                        val token = viewModel.getAppLockTokenCopyForBiometric()
+                        when {
+                            biometricAvailability != BiometricAvailability.AVAILABLE -> {
+                                messageState.show(
+                                    context.getString(
+                                        if (biometricAvailability == BiometricAvailability.NONE_ENROLLED) {
+                                            R.string.app_lock_fp_none_enrolled
+                                        } else {
+                                            R.string.app_lock_fp_unavailable
+                                        }
+                                    )
+                                )
+                            }
+                            activity == null || token == null -> {
+                                messageState.show(context.getString(R.string.app_lock_fp_unavailable))
+                            }
+                            else -> {
+                                BiometricAuthHelper.authenticateAndEncrypt(
+                                    activity = activity,
+                                    alias = BiometricAuthHelper.ALIAS_APP_LOCK_BIO,
+                                    title = context.getString(R.string.security_fingerprint_title),
+                                    subtitle = context.getString(R.string.app_lock_use_fingerprint),
+                                    negativeLabel = context.getString(R.string.action_cancel),
+                                    plainBytes = token,
+                                    onSuccess = { blob ->
+                                        token.fill(0)
+                                        viewModel.saveAppLockBiometricBlob(blob)
+                                    },
+                                    onError = { msg ->
+                                        token.fill(0)
+                                        messageState.show(msg)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                },
+                onBack = { navigateBack() }
+            )
+
+            AppRoute.APP_LOCK_SETUP -> AppLockScreen(
+                mode = AppLockScreenMode.SETUP,
+                isBusy = appLockBusy,
+                errorMessage = appLockError,
+                lockoutSeconds = 0,
+                onSetupPin = { pin ->
+                    viewModel.setupAppLockPin(pin) {
+                        messageState.show(context.getString(R.string.security_app_lock_on))
+                        navigateBack()
+                    }
+                },
+                onClearError = viewModel::clearAppLockError,
+                onClose = { navigateBack() }
+            )
+
             AppRoute.CUSTOMIZE -> CustomizeScreen(
                 settings = customize,
                 selectedIcon = appIconOption,
-                onOpenAppIcon = { currentRoute = AppRoute.APP_ICON },
+                onOpenAppIcon = { navigateTo(AppRoute.APP_ICON) },
                 onSelectAccent = viewModel::setAccentOption,
                 onSelectTheme = viewModel::setThemeMode,
                 onSelectPhotosPerRow = viewModel::setPhotosPerRow,
@@ -808,7 +1128,7 @@ private fun MemoryMainContent(
                 onToggleShowPlaceNames = viewModel::setShowPlaceNames,
                 onToggleShowVideoLength = viewModel::setShowVideoLength,
                 onReset = viewModel::resetCustomize,
-                onBack = { currentRoute = AppRoute.SETTINGS },
+                onBack = { navigateBack() },
                 onShowMessage = { msg -> messageState.show(msg) }
             )
 
@@ -833,28 +1153,28 @@ private fun MemoryMainContent(
                         messageState.show(context.getString(R.string.trash_deleted_forever_msg))
                     }
                 },
-                onBack = { currentRoute = AppRoute.SETTINGS }
+                onBack = { navigateBack() }
             )
 
             AppRoute.ABOUT -> AboutScreen(
                 selectedIcon = appIconOption,
-                onOpenLicences = { currentRoute = AppRoute.LICENCES },
-                onBack = { currentRoute = AppRoute.SETTINGS },
+                onOpenLicences = { navigateTo(AppRoute.LICENCES) },
+                onBack = { navigateBack() },
                 onShowMessage = { text, actionLabel, onAction ->
                     messageState.show(text, actionLabel, onAction)
                 }
             )
 
-            AppRoute.LICENCES -> LicencesScreen(onBack = { currentRoute = AppRoute.ABOUT })
+            AppRoute.LICENCES -> LicencesScreen(onBack = { navigateBack() })
 
             AppRoute.DEBUG_NEARBY -> {
                 if (DebugToolsProvider.isAvailable) {
                     DebugToolsProvider.NearbyTestScreen(
-                        onBack = { currentRoute = AppRoute.SETTINGS },
+                        onBack = { navigateBack() },
                         onMessage = { msg -> messageState.show(msg) }
                     )
                 } else {
-                    currentRoute = AppRoute.SETTINGS
+                    LaunchedEffect(Unit) { navigateBack() }
                 }
             }
         }
@@ -864,6 +1184,7 @@ private fun MemoryMainContent(
             MediaViewerScreen(
                 items = viewerItems,
                 initialIndex = viewerStartIndex,
+                initialMediaId = viewerStartMediaId,
                 sourceBounds = viewerSourceBounds,
                 favouriteIds = favouriteIds,
                 placeNames = placeNames,
@@ -874,7 +1195,8 @@ private fun MemoryMainContent(
                     viewerOpen = false
                     viewModel.setShareQueue(listOf(item))
                     selectedTab = MemoryTab.SHARE
-                    currentRoute = AppRoute.HOME
+                    backStack.clear()
+                    backStack.add(AppRoute.HOME)
                     if (hasNearbyPermissions) viewModel.startNearbyDiscovery()
                 },
                 onShareOtherApps = { item ->
@@ -943,6 +1265,23 @@ private fun MemoryMainContent(
                     }
                 },
                 onDismiss = { showAlbumPicker = false }
+            )
+        }
+
+        // Independent App Lock gate overlays ALL screens (including viewer & vault) when locked.
+        if (appLockEnabled && !appLockUnlocked) {
+            AppLockScreen(
+                mode = AppLockScreenMode.UNLOCK,
+                isBusy = appLockBusy,
+                errorMessage = appLockError,
+                lockoutSeconds = appLockLockoutSeconds,
+                fingerprintEnabled = appLockFingerprintEnabled && biometricAvailability == BiometricAvailability.AVAILABLE,
+                onUnlockPin = { pin ->
+                    viewModel.unlockAppWithPin(pin, context.getString(R.string.app_lock_wrong_pin))
+                },
+                onBiometricUnlock = { triggerAppLockBiometricUnlock() },
+                onClearError = viewModel::clearAppLockError,
+                onClose = null
             )
         }
 

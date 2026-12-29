@@ -131,6 +131,71 @@ class VaultKeyManager(
         }
     }
 
+    sealed interface ChangePinResult {
+        data class Success(val masterKeyBytes: ByteArray) : ChangePinResult
+        data object WrongCurrentPin : ChangePinResult
+        data class LockedOut(val waitSeconds: Int) : ChangePinResult
+        data object InvalidNewPin : ChangePinResult
+    }
+
+    // Re-wraps the existing Vault Master Key with a new Argon2id salt/PIN after verifying the current PIN.
+    // Never needs to re-encrypt locked photos and never touches App Lock preferences.
+    suspend fun changePin(
+        currentPin: String,
+        newPin: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): ChangePinResult {
+        if (newPin.length != 6 || !newPin.all { it.isDigit() }) {
+            return ChangePinResult.InvalidNewPin
+        }
+        return when (val verify = unlockWithPin(currentPin, nowMillis)) {
+            is UnlockResult.LockedOut -> ChangePinResult.LockedOut(verify.waitSeconds)
+            is UnlockResult.WrongCredential -> ChangePinResult.WrongCurrentPin
+            is UnlockResult.Success -> {
+                val newSalt = ByteArray(16).also { rng.nextBytes(it) }
+                val newKek = deriveArgon2id(newPin.toByteArray(Charsets.UTF_8), newSalt)
+                val newWrapped = wrapKey(verify.masterKeyBytes, newKek)
+                newKek.fill(0)
+                coreDao.putPreference(AppPreferenceEntity(KEY_PIN_SALT, encode(newSalt), nowMillis))
+                coreDao.putPreference(AppPreferenceEntity(KEY_PIN_WRAPPED_VMK, encode(newWrapped), nowMillis))
+                coreDao.putPreference(AppPreferenceEntity(KEY_ARGON_MEM, memoryKb.toString(), nowMillis))
+                coreDao.putPreference(AppPreferenceEntity(KEY_ARGON_ITER, iterations.toString(), nowMillis))
+                ChangePinResult.Success(verify.masterKeyBytes)
+            }
+        }
+    }
+
+    suspend fun isFingerprintEnabled(): Boolean =
+        coreDao.getPreference(KEY_BIO_ENABLED) == "true" &&
+            !coreDao.getPreference(KEY_BIO_WRAPPED_VMK).isNullOrBlank()
+
+    suspend fun isAutoLockOnBackground(): Boolean =
+        coreDao.getPreference(KEY_AUTO_LOCK_BG) != "false"
+
+    suspend fun saveBiometricMasterKey(wrappedByKeystore: ByteArray) {
+        val now = System.currentTimeMillis()
+        coreDao.putPreference(AppPreferenceEntity(KEY_BIO_WRAPPED_VMK, encode(wrappedByKeystore), now))
+        coreDao.putPreference(AppPreferenceEntity(KEY_BIO_ENABLED, "true", now))
+    }
+
+    suspend fun getBiometricWrappedMasterKey(): ByteArray? {
+        val b64 = coreDao.getPreference(KEY_BIO_WRAPPED_VMK)?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching { decode(b64) }.getOrNull()
+    }
+
+    suspend fun disableFingerprint() {
+        val now = System.currentTimeMillis()
+        coreDao.putPreference(AppPreferenceEntity(KEY_BIO_ENABLED, "false", now))
+        coreDao.putPreference(AppPreferenceEntity(KEY_BIO_WRAPPED_VMK, "", now))
+        com.symbiux.memory.data.security.BiometricAuthHelper.deleteKey(
+            com.symbiux.memory.data.security.BiometricAuthHelper.ALIAS_VAULT_BIO
+        )
+    }
+
+    suspend fun setAutoLockOnBackground(enabled: Boolean) {
+        coreDao.putPreference(AppPreferenceEntity(KEY_AUTO_LOCK_BG, enabled.toString(), System.currentTimeMillis()))
+    }
+
     private fun deriveArgon2id(
         secret: ByteArray,
         salt: ByteArray,
@@ -196,5 +261,8 @@ class VaultKeyManager(
         const val KEY_ARGON_ITER = "vault_argon_iter"
         const val KEY_FAILED_ATTEMPTS = "vault_failed_attempts"
         const val KEY_LOCKOUT_UNTIL = "vault_lockout_until"
+        const val KEY_BIO_ENABLED = "vault_bio_enabled"
+        const val KEY_BIO_WRAPPED_VMK = "vault_bio_wrapped_vmk"
+        const val KEY_AUTO_LOCK_BG = "vault_auto_lock_bg"
     }
 }

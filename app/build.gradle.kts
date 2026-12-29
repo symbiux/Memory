@@ -345,6 +345,9 @@ dependencies {
   // Argon2id key derivation only for PIN-protected Vault (Phase 4 Vault).
   implementation(libs.bouncycastle.prov)
 
+  // Android BiometricPrompt for independent App Lock and Vault fingerprint auth.
+  implementation(libs.androidx.biometric)
+
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

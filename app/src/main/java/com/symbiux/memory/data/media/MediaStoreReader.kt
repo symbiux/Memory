@@ -45,7 +45,9 @@ class MediaStoreReader(context: Context) {
             MediaStore.Files.FileColumns.DURATION,
             MediaStore.Files.FileColumns.RELATIVE_PATH
         )
-        val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE}=? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE}=?"
+        val selection =
+            "(${MediaStore.Files.FileColumns.MEDIA_TYPE}=? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE}=?) " +
+                "AND ${MediaStore.MediaColumns.IS_PENDING}=0"
         val selectionArgs = arrayOf(
             MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
             MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
@@ -80,8 +82,13 @@ class MediaStoreReader(context: Context) {
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
+                    if (id <= 0L) continue
                     val mediaType = cursor.getInt(typeCol)
-                    val isVideo = mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                    val isVideo = when (mediaType) {
+                        MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO -> true
+                        MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE -> false
+                        else -> continue
+                    }
                     val baseUri = if (isVideo) {
                         MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                     } else {
@@ -135,7 +142,7 @@ class MediaStoreReader(context: Context) {
         resolver.query(
             filesUri,
             arrayOf(MediaStore.Files.FileColumns._ID),
-            "${MediaStore.Files.FileColumns.MEDIA_TYPE}=?",
+            "${MediaStore.Files.FileColumns.MEDIA_TYPE}=? AND ${MediaStore.MediaColumns.IS_PENDING}=0",
             arrayOf(mediaType.toString()),
             null
         )?.use { it.count } ?: 0

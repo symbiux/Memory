@@ -4,19 +4,23 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -31,9 +35,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -71,6 +72,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -81,7 +83,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
-import coil.request.videoFrameMillis
 import com.example.R
 import com.symbiux.memory.data.media.MediaItem
 import com.symbiux.memory.data.media.formatDuration
@@ -95,9 +96,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-// Full-screen viewer styled after 02-Photo-view mockup:
-// circular dark back button, bold timestamp + city subtitle, bottom thumbnail filmstrip,
-// and floating dark pill action bar (Favourite, Info, Delete).
+// Clean full-screen photo & video viewer:
+// circular dark back button, bold timestamp + city subtitle, swipe left/right navigation,
+// pinch & double-tap zoom without swipe interference, and floating dark pill action bar.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MediaViewerScreen(
@@ -106,6 +107,7 @@ fun MediaViewerScreen(
     sourceBounds: Rect?,
     favouriteIds: Set<Long>,
     placeNames: Map<Long, String> = emptyMap(),
+    initialMediaId: Long? = null,
     onSetFavourite: (MediaItem, Boolean) -> Unit,
     onDeleteItem: (MediaItem) -> Unit,
     onEditItem: (MediaItem) -> Unit = {},
@@ -119,12 +121,14 @@ fun MediaViewerScreen(
         return
     }
 
-    val safeInitial = initialIndex.coerceIn(0, items.lastIndex)
-    val pagerState = rememberPagerState(initialPage = safeInitial, pageCount = { items.size })
-    val stripState = rememberLazyListState(initialFirstVisibleItemIndex = (safeInitial - 2).coerceAtLeast(0))
+    // Resolve the exact tapped photo by stable MediaStore ID first so index shifts can never open the wrong item.
+    val resolvedInitial = remember(items, initialIndex, initialMediaId) {
+        val byId = initialMediaId?.let { id -> items.indexOfFirst { it.id == id } } ?: -1
+        if (byId >= 0) byId else initialIndex.coerceIn(0, items.lastIndex)
+    }
+    val pagerState = rememberPagerState(initialPage = resolvedInitial, pageCount = { items.size })
     val reduceMotion = LocalReduceMotion.current
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
 
     var controlsVisible by remember { mutableStateOf(true) }
     var showDetails by remember { mutableStateOf(false) }
@@ -138,13 +142,14 @@ fun MediaViewerScreen(
         if (!reduceMotion) {
             openProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
             )
         }
     }
 
+    // Reset zoom state whenever the user swipes to a different photo/video.
     LaunchedEffect(pagerState.currentPage) {
-        stripState.animateScrollToItem((pagerState.currentPage - 2).coerceAtLeast(0))
+        isCurrentZoomed = false
     }
 
     fun closeWithAnimation() {
@@ -154,7 +159,7 @@ fun MediaViewerScreen(
             scope.launch {
                 openProgress.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
                 )
                 onDismiss()
             }
@@ -229,7 +234,12 @@ fun MediaViewerScreen(
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = !isCurrentZoomed,
-                modifier = Modifier.fillMaxSize()
+                pageSpacing = 12.dp,
+                beyondViewportPageCount = 1,
+                key = { page -> items[page].id },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("viewer_pager")
             ) { page ->
                 val item = items[page]
                 if (item.isVideo) {
@@ -305,7 +315,7 @@ fun MediaViewerScreen(
             }
         }
 
-        // Bottom filmstrip + dark rounded pill action bar matching 02-Photo-view.
+        // Clean bottom floating dark pill action bar (thumbnail strip removed).
         AnimatedVisibility(
             visible = controlsVisible && openProgress.value > 0.65f,
             enter = fadeIn(),
@@ -313,55 +323,13 @@ fun MediaViewerScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Color(0xFF0B1016).copy(alpha = 0.72f))
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(top = 10.dp, bottom = 14.dp)
+                .padding(bottom = 18.dp)
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (items.size > 1) {
-                    LazyRow(
-                        state = stripState,
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        itemsIndexed(items, key = { _, it -> it.id }) { idx, item ->
-                            val isActive = idx == pagerState.currentPage
-                            Box(
-                                modifier = Modifier
-                                    .size(if (isActive) 62.dp else 54.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .then(
-                                        if (isActive) {
-                                            Modifier.border(2.dp, Color.White, RoundedCornerShape(14.dp))
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
-                                    .clickable {
-                                        scope.launch { pagerState.animateScrollToPage(idx) }
-                                    }
-                            ) {
-                                SubcomposeAsyncImage(
-                                    model = remember(item.uri, item.isVideo) {
-                                        ImageRequest.Builder(context)
-                                            .data(item.uri)
-                                            .size(160)
-                                            .apply { if (item.isVideo) videoFrameMillis(500) }
-                                            .build()
-                                    },
-                                    contentDescription = item.displayName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        }
-                    }
-                }
-
                 if (showShareMenu) {
                     ShareMenuCard(
                         onAnotherPhone = {
@@ -550,17 +518,34 @@ private fun ZoomablePhotoPage(
     onZoomChanged: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
+    var targetScale by remember(item.id) { mutableFloatStateOf(1f) }
+    var targetOffsetX by remember(item.id) { mutableFloatStateOf(0f) }
+    var targetOffsetY by remember(item.id) { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(scale) {
-        onZoomChanged(scale > 1.02f)
+    val scale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "viewer_zoom_scale"
+    )
+    val offsetX by animateFloatAsState(
+        targetValue = targetOffsetX,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "viewer_pan_x"
+    )
+    val offsetY by animateFloatAsState(
+        targetValue = targetOffsetY,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "viewer_pan_y"
+    )
+
+    LaunchedEffect(targetScale) {
+        onZoomChanged(targetScale > 1.02f)
     }
 
     val request = remember(item.uri) {
         ImageRequest.Builder(context)
             .data(item.uri)
+            .crossfade(120)
             .build()
     }
 
@@ -568,32 +553,48 @@ private fun ZoomablePhotoPage(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
+            .pointerInput(item.id) {
                 detectTapGestures(
                     onTap = { onTap() },
                     onDoubleTap = {
-                        if (scale > 1.05f) {
-                            scale = 1f
-                            offsetX = 0f
-                            offsetY = 0f
+                        if (targetScale > 1.05f) {
+                            targetScale = 1f
+                            targetOffsetX = 0f
+                            targetOffsetY = 0f
                         } else {
-                            scale = 2.5f
+                            targetScale = 2.5f
                         }
                     }
                 )
             }
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                    val nextScale = (scale * zoom).coerceIn(1f, 4f)
-                    if (nextScale > 1.02f) {
-                        val maxPan = (nextScale - 1f) * 600f
-                        offsetX = (offsetX + pan.x).coerceIn(-maxPan, maxPan)
-                        offsetY = (offsetY + pan.y).coerceIn(-maxPan, maxPan)
-                    } else {
-                        offsetX = 0f
-                        offsetY = 0f
-                    }
-                    scale = nextScale
+            .pointerInput(item.id) {
+                // Multi-touch pinch + zoomed pan only: single-finger swipes pass straight to HorizontalPager
+                // when not zoomed, so LEFT/RIGHT navigation never fights with zoom gestures.
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+                        val shouldHandle = pressedCount >= 2 || targetScale > 1.02f
+                        if (shouldHandle) {
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val nextScale = (targetScale * zoomChange).coerceIn(1f, 4f)
+                            if (nextScale > 1.02f) {
+                                val maxPanX = (size.width * (nextScale - 1f)) / 2f
+                                val maxPanY = (size.height * (nextScale - 1f)) / 2f
+                                targetOffsetX = (targetOffsetX + panChange.x).coerceIn(-maxPanX, maxPanX)
+                                targetOffsetY = (targetOffsetY + panChange.y).coerceIn(-maxPanY, maxPanY)
+                            } else {
+                                targetOffsetX = 0f
+                                targetOffsetY = 0f
+                            }
+                            targetScale = nextScale
+                            event.changes.forEach { change ->
+                                if (change.positionChanged()) change.consume()
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
                 }
             }
     ) {

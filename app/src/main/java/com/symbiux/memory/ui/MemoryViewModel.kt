@@ -31,12 +31,14 @@ import com.symbiux.memory.data.db.VaultAlbumEntity
 import com.symbiux.memory.data.db.VaultItemEntity
 import com.symbiux.memory.data.media.MediaAccessState
 import com.symbiux.memory.data.media.MediaCounts
+import com.symbiux.memory.data.media.MediaDateGrouper
 import com.symbiux.memory.data.media.MediaFilter
 import com.symbiux.memory.data.media.MediaItem
 import com.symbiux.memory.data.media.MediaPermissionHelper
 import com.symbiux.memory.data.media.MediaStoreReader
 import com.symbiux.memory.data.places.CityCoordinate
 import com.symbiux.memory.data.places.PlacesLookup
+import com.symbiux.memory.data.security.AppLockKeyManager
 import com.symbiux.memory.data.share.NearbyPhone
 import com.symbiux.memory.data.share.NearbyShareManager
 import com.symbiux.memory.data.share.SharePairingSession
@@ -98,6 +100,10 @@ class MemoryViewModel(
 
     private val activeVaultManager: StateFlow<VaultManager?> = storageState
         .flatMapLatest { state -> flowOf((state as? StorageState.Ready)?.vaultManager) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val activeAppLockKeyManager: StateFlow<AppLockKeyManager?> = storageState
+        .flatMapLatest { state -> flowOf((state as? StorageState.Ready)?.appLockKeyManager) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val customizeSettings: StateFlow<CustomizeSettings> = activeRepository
@@ -202,6 +208,29 @@ class MemoryViewModel(
     val vaultRecoveryCode: StateFlow<String?> = _vaultRecoveryCode.asStateFlow()
     private val _vaultEncryptProgress = MutableStateFlow(VaultEncryptProgress())
     val vaultEncryptProgress: StateFlow<VaultEncryptProgress> = _vaultEncryptProgress.asStateFlow()
+    private val _vaultFingerprintEnabled = MutableStateFlow(false)
+    val vaultFingerprintEnabled: StateFlow<Boolean> = _vaultFingerprintEnabled.asStateFlow()
+    private val _vaultAutoLockBg = MutableStateFlow(true)
+    val vaultAutoLockBg: StateFlow<Boolean> = _vaultAutoLockBg.asStateFlow()
+
+    // Independent App Lock state (never shared with Vault keys or flags).
+    private var appLockSessionToken: ByteArray? = null
+    private val _appLockReady = MutableStateFlow(false)
+    val appLockReady: StateFlow<Boolean> = _appLockReady.asStateFlow()
+    private val _appLockEnabled = MutableStateFlow(false)
+    val appLockEnabled: StateFlow<Boolean> = _appLockEnabled.asStateFlow()
+    private val _appLockUnlocked = MutableStateFlow(true)
+    val appLockUnlocked: StateFlow<Boolean> = _appLockUnlocked.asStateFlow()
+    private val _appLockBusy = MutableStateFlow(false)
+    val appLockBusy: StateFlow<Boolean> = _appLockBusy.asStateFlow()
+    private val _appLockError = MutableStateFlow<String?>(null)
+    val appLockError: StateFlow<String?> = _appLockError.asStateFlow()
+    private val _appLockLockoutSeconds = MutableStateFlow(0)
+    val appLockLockoutSeconds: StateFlow<Int> = _appLockLockoutSeconds.asStateFlow()
+    private val _appLockFingerprintEnabled = MutableStateFlow(false)
+    val appLockFingerprintEnabled: StateFlow<Boolean> = _appLockFingerprintEnabled.asStateFlow()
+    private val _appLockAutoLockBg = MutableStateFlow(true)
+    val appLockAutoLockBg: StateFlow<Boolean> = _appLockAutoLockBg.asStateFlow()
 
     private val _accessState = MutableStateFlow(MediaPermissionHelper.currentAccessState(application))
     val accessState: StateFlow<MediaAccessState> = _accessState.asStateFlow()
@@ -239,7 +268,8 @@ class MemoryViewModel(
     private val _hasMorePages = MutableStateFlow(false)
     val hasMorePages: StateFlow<Boolean> = _hasMorePages.asStateFlow()
 
-    // Live filtered list matching active chip (All/Photos/Videos/Favourites) and search query.
+    // Live filtered list matching active chip (All/Photos/Videos/Favourites) and search query,
+    // strictly sorted with the canonical comparator so grids and viewer stay 1:1 aligned.
     val visibleItems: StateFlow<List<MediaItem>> = combine(
         _allLoadedItems,
         favouriteIds,
@@ -247,16 +277,18 @@ class MemoryViewModel(
         _searchQuery
     ) { items, favs, filter, query ->
         val trimmed = query.trim()
-        items.filter { item ->
-            val matchesFilter = when (filter) {
-                MediaFilter.ALL -> true
-                MediaFilter.PHOTOS -> !item.isVideo
-                MediaFilter.VIDEOS -> item.isVideo
-                MediaFilter.FAVOURITES -> item.id in favs
+        MediaDateGrouper.sortCanonical(
+            items.filter { item ->
+                val matchesFilter = when (filter) {
+                    MediaFilter.ALL -> true
+                    MediaFilter.PHOTOS -> !item.isVideo
+                    MediaFilter.VIDEOS -> item.isVideo
+                    MediaFilter.FAVOURITES -> item.id in favs
+                }
+                val matchesSearch = trimmed.isEmpty() || item.displayName.contains(trimmed, ignoreCase = true)
+                matchesFilter && matchesSearch
             }
-            val matchesSearch = trimmed.isEmpty() || item.displayName.contains(trimmed, ignoreCase = true)
-            matchesFilter && matchesSearch
-        }
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Automatic albums sorted from MediaStore paths, file sizes, and offline place names.
@@ -264,17 +296,19 @@ class MemoryViewModel(
         _allLoadedItems,
         placeNames
     ) { items, places ->
-        AlbumClassifier.classifyAutoAlbums(items, places)
+        AlbumClassifier.classifyAutoAlbums(MediaDateGrouper.sortCanonical(items), places)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Map of custom album ID -> resolved MediaItem objects in that album.
+    // Map of custom album ID -> resolved MediaItem objects sorted canonically.
     val albumItemsMap: StateFlow<Map<Long, List<MediaItem>>> = combine(
         _allLoadedItems,
         albumLinks
     ) { items, links ->
         val byId = items.associateBy { it.id }
         links.groupBy { it.albumId }
-            .mapValues { (_, list) -> list.mapNotNull { byId[it.mediaId] } }
+            .mapValues { (_, list) ->
+                MediaDateGrouper.sortCanonical(list.mapNotNull { byId[it.mediaId] })
+            }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     // Cities grouped for the Places browser inside Albums.
@@ -288,7 +322,7 @@ class MemoryViewModel(
         }.groupBy({ it.first }, { it.second })
             .entries
             .sortedByDescending { it.value.size }
-            .map { it.key to it.value }
+            .map { it.key to MediaDateGrouper.sortCanonical(it.value) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Offline suggested event Stories built purely from local dates, cities, and video highlights.
@@ -322,6 +356,21 @@ class MemoryViewModel(
                 if (km != null) {
                     _vaultConfigured.value = km.isConfigured()
                     _vaultLockoutSeconds.value = km.remainingLockoutSeconds()
+                    _vaultFingerprintEnabled.value = km.isFingerprintEnabled()
+                    _vaultAutoLockBg.value = km.isAutoLockOnBackground()
+                }
+            }
+        }
+        viewModelScope.launch {
+            activeAppLockKeyManager.collect { alm ->
+                if (alm != null) {
+                    val enabled = alm.isEnabled()
+                    _appLockEnabled.value = enabled
+                    _appLockFingerprintEnabled.value = alm.isFingerprintEnabled()
+                    _appLockAutoLockBg.value = alm.isAutoLockOnBackground()
+                    _appLockLockoutSeconds.value = alm.remainingLockoutSeconds()
+                    _appLockUnlocked.value = !enabled
+                    _appLockReady.value = true
                 }
             }
         }
@@ -357,7 +406,9 @@ class MemoryViewModel(
             _isLoadingMedia.value = true
             val counts = mediaReader.countMedia()
             _mediaCounts.value = counts
-            val firstPage = mediaReader.loadPage(offset = 0, limit = MediaStoreReader.PAGE_SIZE)
+            val firstPage = MediaDateGrouper.sortCanonical(
+                mediaReader.loadPage(offset = 0, limit = MediaStoreReader.PAGE_SIZE)
+            )
             _allLoadedItems.value = firstPage
             _hasMorePages.value = firstPage.size >= MediaStoreReader.PAGE_SIZE && firstPage.size < counts.all
             _isLoadingMedia.value = false
@@ -376,7 +427,9 @@ class MemoryViewModel(
                 _hasMorePages.value = false
             } else {
                 val existingIds = _allLoadedItems.value.mapTo(HashSet()) { it.id }
-                val merged = _allLoadedItems.value + nextPage.filter { it.id !in existingIds }
+                val merged = MediaDateGrouper.sortCanonical(
+                    _allLoadedItems.value + nextPage.filter { it.id !in existingIds }
+                )
                 _allLoadedItems.value = merged
                 _hasMorePages.value = nextPage.size >= MediaStoreReader.PAGE_SIZE && merged.size < _mediaCounts.value.all
                 resolveMissingPlacesInBackground(nextPage)
@@ -619,6 +672,256 @@ class MemoryViewModel(
         viewModelScope.launch {
             _vaultConfigured.value = km.isConfigured()
             _vaultLockoutSeconds.value = km.remainingLockoutSeconds()
+            _vaultFingerprintEnabled.value = km.isFingerprintEnabled()
+            _vaultAutoLockBg.value = km.isAutoLockOnBackground()
+        }
+    }
+
+    fun onAppBackgrounded() {
+        if (_vaultAutoLockBg.value) {
+            lockVault()
+        }
+        if (_appLockEnabled.value && _appLockAutoLockBg.value) {
+            lockApp()
+        }
+    }
+
+    fun changeVaultPin(
+        currentPin: String,
+        newPin: String,
+        wrongCurrentMsg: String,
+        invalidMsg: String,
+        onResult: (errorMsg: String?) -> Unit
+    ) {
+        val km = activeVaultKeyManager.value ?: run {
+            onResult(wrongCurrentMsg)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _vaultBusy.value = true
+            val res = km.changePin(currentPin, newPin)
+            _vaultBusy.value = false
+            val err = when (res) {
+                is VaultKeyManager.ChangePinResult.Success -> {
+                    vaultMasterKey?.fill(0)
+                    vaultMasterKey = res.masterKeyBytes
+                    _vaultLockoutSeconds.value = 0
+                    null
+                }
+                is VaultKeyManager.ChangePinResult.WrongCurrentPin -> wrongCurrentMsg
+                is VaultKeyManager.ChangePinResult.InvalidNewPin -> invalidMsg
+                is VaultKeyManager.ChangePinResult.LockedOut -> {
+                    _vaultLockoutSeconds.value = res.waitSeconds
+                    "Too many tries. Wait ${res.waitSeconds}s"
+                }
+            }
+            withContext(Dispatchers.Main) { onResult(err) }
+        }
+    }
+
+    fun setVaultAutoLockBg(enabled: Boolean) {
+        val km = activeVaultKeyManager.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            km.setAutoLockOnBackground(enabled)
+            _vaultAutoLockBg.value = enabled
+        }
+    }
+
+    fun getVaultMasterKeyCopyForBiometric(): ByteArray? = vaultMasterKey?.copyOf()
+
+    suspend fun getVaultBiometricBlob(): ByteArray? =
+        activeVaultKeyManager.value?.getBiometricWrappedMasterKey()
+
+    fun saveVaultBiometricBlob(blob: ByteArray) {
+        val km = activeVaultKeyManager.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            km.saveBiometricMasterKey(blob)
+            _vaultFingerprintEnabled.value = true
+        }
+    }
+
+    fun disableVaultFingerprint() {
+        val km = activeVaultKeyManager.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            km.disableFingerprint()
+            _vaultFingerprintEnabled.value = false
+        }
+    }
+
+    fun unlockVaultWithBiometricKey(decryptedMasterKey: ByteArray) {
+        if (decryptedMasterKey.size != 32) return
+        vaultMasterKey?.fill(0)
+        vaultMasterKey = decryptedMasterKey.copyOf()
+        _vaultLockoutSeconds.value = 0
+        _vaultError.value = null
+        _vaultUnlocked.value = true
+    }
+
+    // --- Independent App Lock (never modifies Vault state or keys) ---
+
+    fun clearAppLockError() {
+        _appLockError.value = null
+    }
+
+    fun setupAppLockPin(pin: String, onDone: () -> Unit = {}) {
+        val alm = activeAppLockKeyManager.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            _appLockBusy.value = true
+            _appLockError.value = null
+            runCatching {
+                val token = alm.setupPin(pin)
+                appLockSessionToken?.fill(0)
+                appLockSessionToken = token
+                _appLockEnabled.value = true
+                _appLockUnlocked.value = true
+                _appLockAutoLockBg.value = alm.isAutoLockOnBackground()
+                withContext(Dispatchers.Main) { onDone() }
+            }.onFailure {
+                _appLockError.value = "Could not set App Lock PIN."
+            }
+            _appLockBusy.value = false
+        }
+    }
+
+    fun unlockAppWithPin(pin: String, wrongMsg: String) {
+        val alm = activeAppLockKeyManager.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            _appLockBusy.value = true
+            _appLockError.value = null
+            val (res, token) = alm.verifyPin(pin)
+            when (res) {
+                is AppLockKeyManager.UnlockResult.Success -> {
+                    appLockSessionToken?.fill(0)
+                    appLockSessionToken = token
+                    _appLockLockoutSeconds.value = 0
+                    _appLockUnlocked.value = true
+                }
+                is AppLockKeyManager.UnlockResult.WrongCredential -> {
+                    _appLockError.value = wrongMsg
+                }
+                is AppLockKeyManager.UnlockResult.LockedOut -> {
+                    _appLockLockoutSeconds.value = res.waitSeconds
+                }
+            }
+            _appLockBusy.value = false
+        }
+    }
+
+    fun changeAppLockPin(
+        currentPin: String,
+        newPin: String,
+        wrongCurrentMsg: String,
+        invalidMsg: String,
+        onResult: (errorMsg: String?) -> Unit
+    ) {
+        val alm = activeAppLockKeyManager.value ?: run {
+            onResult(wrongCurrentMsg)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _appLockBusy.value = true
+            val res = alm.changePin(currentPin, newPin)
+            _appLockBusy.value = false
+            val err = when (res) {
+                is AppLockKeyManager.ChangePinResult.Success -> {
+                    _appLockLockoutSeconds.value = 0
+                    null
+                }
+                is AppLockKeyManager.ChangePinResult.WrongCurrentPin -> wrongCurrentMsg
+                is AppLockKeyManager.ChangePinResult.InvalidNewPin -> invalidMsg
+                is AppLockKeyManager.ChangePinResult.LockedOut -> {
+                    _appLockLockoutSeconds.value = res.waitSeconds
+                    "Too many tries. Wait ${res.waitSeconds}s"
+                }
+            }
+            withContext(Dispatchers.Main) { onResult(err) }
+        }
+    }
+
+    fun disableAppLock(
+        currentPin: String,
+        wrongCurrentMsg: String,
+        onResult: (errorMsg: String?) -> Unit
+    ) {
+        val alm = activeAppLockKeyManager.value ?: run {
+            onResult(wrongCurrentMsg)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _appLockBusy.value = true
+            val res = alm.disableWithPin(currentPin)
+            _appLockBusy.value = false
+            val err = when (res) {
+                is AppLockKeyManager.UnlockResult.Success -> {
+                    appLockSessionToken?.fill(0)
+                    appLockSessionToken = null
+                    _appLockEnabled.value = false
+                    _appLockFingerprintEnabled.value = false
+                    _appLockUnlocked.value = true
+                    _appLockLockoutSeconds.value = 0
+                    null
+                }
+                is AppLockKeyManager.UnlockResult.WrongCredential -> wrongCurrentMsg
+                is AppLockKeyManager.UnlockResult.LockedOut -> {
+                    _appLockLockoutSeconds.value = res.waitSeconds
+                    "Too many tries. Wait ${res.waitSeconds}s"
+                }
+            }
+            withContext(Dispatchers.Main) { onResult(err) }
+        }
+    }
+
+    fun lockApp() {
+        if (!_appLockEnabled.value) return
+        appLockSessionToken?.fill(0)
+        appLockSessionToken = null
+        _appLockError.value = null
+        _appLockUnlocked.value = false
+    }
+
+    fun setAppLockAutoLockBg(enabled: Boolean) {
+        val alm = activeAppLockKeyManager.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            alm.setAutoLockOnBackground(enabled)
+            _appLockAutoLockBg.value = enabled
+        }
+    }
+
+    fun getAppLockTokenCopyForBiometric(): ByteArray? = appLockSessionToken?.copyOf()
+
+    suspend fun getAppLockBiometricBlob(): ByteArray? =
+        activeAppLockKeyManager.value?.getBiometricWrappedToken()
+
+    fun saveAppLockBiometricBlob(blob: ByteArray) {
+        val alm = activeAppLockKeyManager.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            alm.saveBiometricToken(blob)
+            _appLockFingerprintEnabled.value = true
+        }
+    }
+
+    fun disableAppLockFingerprint() {
+        val alm = activeAppLockKeyManager.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            alm.disableFingerprint()
+            _appLockFingerprintEnabled.value = false
+        }
+    }
+
+    fun unlockAppWithBiometricToken(decryptedToken: ByteArray, onInvalid: () -> Unit = {}) {
+        val alm = activeAppLockKeyManager.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (alm.verifyBiometricToken(decryptedToken)) {
+                appLockSessionToken?.fill(0)
+                appLockSessionToken = decryptedToken.copyOf()
+                _appLockLockoutSeconds.value = 0
+                _appLockError.value = null
+                _appLockUnlocked.value = true
+            } else {
+                alm.disableFingerprint()
+                _appLockFingerprintEnabled.value = false
+                withContext(Dispatchers.Main) { onInvalid() }
+            }
         }
     }
 
@@ -856,6 +1159,8 @@ class MemoryViewModel(
         stopMediaObserver()
         cleanupJob?.cancel()
         shareManager.stopAll()
+        appLockSessionToken?.fill(0)
+        appLockSessionToken = null
         lockVault()
     }
 

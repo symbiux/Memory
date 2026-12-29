@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material.icons.outlined.Tune
@@ -73,6 +74,7 @@ fun SettingsAndAboutScreen(
     onOpenCleanUp: () -> Unit = {},
     onOpenNewPhotos: () -> Unit = {},
     onOpenTrash: () -> Unit,
+    onOpenAppSettings: () -> Unit = {},
     onOpenEncryption: () -> Unit = {},
     onOpenBackup: () -> Unit = {},
     onOpenPermissions: () -> Unit = {},
@@ -202,6 +204,14 @@ fun SettingsAndAboutScreen(
                 SettingsGroupHeader(stringResource(R.string.settings_section_privacy))
                 SettingsGroupCard {
                     Column {
+                        SettingsRow(
+                            icon = Icons.Outlined.Settings,
+                            title = stringResource(R.string.settings_app_settings_title),
+                            subtitle = stringResource(R.string.settings_app_settings_subtitle),
+                            testTag = "settings_app_settings_row",
+                            onClick = onOpenAppSettings
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
                         SettingsRow(
                             icon = Icons.Outlined.Lock,
                             title = stringResource(R.string.encryption_row_title),

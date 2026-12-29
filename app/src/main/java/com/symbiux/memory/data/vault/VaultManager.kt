@@ -146,16 +146,22 @@ class VaultManager(
         }
     }
 
-    // Decrypts a Vault item to a temporary file strictly in memory/cache for viewing while unlocked.
+    // Decrypts a Vault item to a temporary file strictly in private cache for viewing while unlocked.
     suspend fun decryptToTempFile(
         entry: VaultItemEntity,
         masterKeyBytes: ByteArray
     ): File? = withContext(Dispatchers.IO) {
         val encFile = File(entry.encryptedFilePath)
-        if (!encFile.exists()) return@withContext null
+        val vaultBase = vaultDir.canonicalPath + File.separator
+        if (!encFile.exists() || !encFile.canonicalPath.startsWith(vaultBase)) return@withContext null
         val previewDir = File(context.cacheDir, "vault_view").apply { mkdirs() }
         val ext = entry.displayName.substringAfterLast('.', if (entry.isVideo) "mp4" else "jpg")
+            .filter { it.isLetterOrDigit() }
+            .take(8)
+            .ifEmpty { if (entry.isVideo) "mp4" else "jpg" }
         val outFile = File(previewDir, "${entry.id}.$ext")
+        val previewBase = previewDir.canonicalPath + File.separator
+        if (!outFile.canonicalPath.startsWith(previewBase)) return@withContext null
         if (outFile.exists() && outFile.length() > 0L) return@withContext outFile
         runCatching {
             ShareCrypto.decryptFile(encFile, outFile, masterKeyBytes, expectedSha256 = entry.plainSha256)
@@ -197,7 +203,22 @@ class VaultManager(
 
     fun clearPreviewCache() {
         val dir = File(context.cacheDir, "vault_view")
-        dir.listFiles()?.forEach { it.delete() }
+        dir.listFiles()?.forEach { file ->
+            runCatching {
+                if (file.isFile) {
+                    val wipeLen = file.length().coerceAtMost(4096L).toInt()
+                    if (wipeLen > 0) {
+                        java.io.RandomAccessFile(file, "rw").use { raf ->
+                            raf.seek(0L)
+                            raf.write(ByteArray(wipeLen))
+                        }
+                    }
+                }
+                file.delete()
+            }
+        }
+        context.cacheDir.listFiles { f -> f.name.startsWith("vault_restore_") }
+            ?.forEach { runCatching { it.delete() } }
     }
 
     suspend fun reconcileOnStartup() = withContext(Dispatchers.IO) {

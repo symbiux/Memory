@@ -112,6 +112,7 @@ import com.symbiux.memory.data.media.SelectionTypeFilter
 import com.symbiux.memory.data.media.formatDuration
 import com.symbiux.memory.data.media.formatSelectionSummary
 import com.symbiux.memory.ui.components.CircularIconButton
+import com.symbiux.memory.ui.components.DateScrollbar
 import com.symbiux.memory.ui.components.ShareMenuCard
 import com.symbiux.memory.ui.theme.CustomizeSettings
 import com.symbiux.memory.ui.theme.FloatingPillDark
@@ -142,6 +143,7 @@ fun GalleryScreen(
     onLoadMore: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenItem: (index: Int, sourceBounds: Rect?) -> Unit,
+    onOpenMediaItem: ((item: MediaItem, orderedItems: List<MediaItem>, sourceBounds: Rect?) -> Unit)? = null,
     onSelectionChange: (Set<Long>) -> Unit,
     onSelectionShareAnotherPhone: () -> Unit = {},
     onSelectionShareOtherApps: () -> Unit = {},
@@ -178,12 +180,16 @@ fun GalleryScreen(
         }
     }
 
-    val rows = remember(displayedItems, todayLabel, yesterdayLabel, placeNames, isSelectionMode, selectionGroupMode, unknownPlaceLabel) {
+    val canonicalDisplayed = remember(displayedItems) {
+        MediaDateGrouper.sortCanonical(displayedItems)
+    }
+
+    val rows = remember(canonicalDisplayed, todayLabel, yesterdayLabel, placeNames, isSelectionMode, selectionGroupMode, unknownPlaceLabel) {
         if (isSelectionMode && selectionGroupMode == SelectionGroupMode.LOCATION) {
-            MediaDateGrouper.groupByLocation(displayedItems, placeNames, unknownPlaceLabel)
+            MediaDateGrouper.groupByLocation(canonicalDisplayed, placeNames, unknownPlaceLabel)
         } else {
             MediaDateGrouper.groupByDayMonthYear(
-                items = displayedItems,
+                items = canonicalDisplayed,
                 todayLabel = todayLabel,
                 yesterdayLabel = yesterdayLabel,
                 placeNames = placeNames
@@ -685,7 +691,11 @@ fun GalleryScreen(
                                             }
                                             onSelectionChange(next)
                                         } else {
-                                            onOpenItem(row.globalIndex, bounds)
+                                            if (onOpenMediaItem != null) {
+                                                onOpenMediaItem(row.media, canonicalDisplayed, bounds)
+                                            } else {
+                                                onOpenItem(row.globalIndex, bounds)
+                                            }
                                         }
                                     },
                                     onLongClick = {
@@ -710,6 +720,17 @@ fun GalleryScreen(
                     }
                 }
             }
+        }
+
+        // Vertical date-based fast scrollbar (e.g., 3-Dec-26) synchronized with the Photos grid.
+        if (accessState != MediaAccessState.DENIED && rows.isNotEmpty() && !isSelectionMode) {
+            DateScrollbar(
+                gridState = gridState,
+                rows = rows,
+                topPaddingDp = 112,
+                bottomPaddingDp = 104,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
         }
 
         // Floating dark selection action bar + Share popover matching 13 & 23-Share-menu.

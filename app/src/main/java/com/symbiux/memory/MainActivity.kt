@@ -1,15 +1,15 @@
 package com.symbiux.memory
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.fragment.app.FragmentActivity
 import com.symbiux.memory.ui.MemoryApp
 import com.symbiux.memory.ui.MemoryViewModel
 
-// Single activity for Memory. Compose handles every screen edge-to-edge.
-class MainActivity : ComponentActivity() {
+// Single activity for Memory. Extends FragmentActivity so BiometricPrompt works cleanly.
+class MainActivity : FragmentActivity() {
 
     private val viewModel: MemoryViewModel by viewModels {
         val app = application as MemoryApplication

@@ -26,8 +26,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,8 +89,11 @@ import com.symbiux.memory.data.albums.AutoAlbumSummary
 import com.symbiux.memory.data.albums.AutoAlbumType
 import com.symbiux.memory.data.albums.EventStory
 import com.symbiux.memory.data.db.AlbumEntity
+import com.symbiux.memory.data.media.GalleryRow
+import com.symbiux.memory.data.media.MediaDateGrouper
 import com.symbiux.memory.data.media.MediaItem
 import com.symbiux.memory.ui.components.CircularBackHeader
+import com.symbiux.memory.ui.components.DateScrollbar
 import com.symbiux.memory.ui.components.CircularIconButton
 import com.symbiux.memory.ui.theme.TileCornerStyle
 
@@ -901,11 +907,23 @@ fun AlbumDetailScreen(
     cornerStyle: TileCornerStyle,
     onOpenCity: (String) -> Unit = {},
     onOpenItem: (Int) -> Unit,
+    onOpenMediaItem: ((item: MediaItem, orderedItems: List<MediaItem>) -> Unit)? = null,
     onRemoveFromAlbum: ((Long) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val todayLabel = stringResource(R.string.date_today)
+    val yesterdayLabel = stringResource(R.string.date_yesterday)
+    val sortedItems = remember(items) { MediaDateGrouper.sortCanonical(items) }
+    val albumRows = remember(sortedItems, todayLabel, yesterdayLabel) {
+        MediaDateGrouper.groupByDayMonthYear(
+            items = sortedItems,
+            todayLabel = todayLabel,
+            yesterdayLabel = yesterdayLabel
+        )
+    }
+    val albumGridState = rememberLazyGridState()
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -985,65 +1003,122 @@ fun AlbumDetailScreen(
                 testTag = "album_detail_empty"
             )
         } else {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(columns.coerceIn(2, 5)),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            Box(
                 modifier = Modifier
                     .widthIn(max = 600.dp)
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.navigationBars)
             ) {
-                itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(cornerStyle.radius))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { onOpenItem(index) }
-                    ) {
-                        SubcomposeAsyncImage(
-                            model = remember(item.uri, item.isVideo) {
-                                ImageRequest.Builder(context)
-                                    .data(item.uri)
-                                    .size(360)
-                                    .apply { if (item.isVideo) videoFrameMillis(500) }
-                                    .build()
-                            },
-                            contentDescription = item.displayName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                            error = {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                    Icon(Icons.Outlined.BrokenImage, contentDescription = null)
+                LazyVerticalGrid(
+                    state = albumGridState,
+                    columns = GridCells.Fixed(columns.coerceIn(2, 5)),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(
+                        items = albumRows,
+                        key = { it.stableKey },
+                        span = { row ->
+                            when (row) {
+                                is GalleryRow.Header -> GridItemSpan(maxLineSpan)
+                                is GalleryRow.Item -> GridItemSpan(1)
+                            }
+                        }
+                    ) { row ->
+                        when (row) {
+                            is GalleryRow.Header -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 12.dp, bottom = 6.dp, start = 2.dp, end = 2.dp)
+                                ) {
+                                    Text(
+                                        text = row.title,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    row.subtitle?.let { sub ->
+                                        Text(
+                                            text = sub,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
-                        )
-                        if (onRemoveFromAlbum != null) {
-                            IconButton(
-                                onClick = { onRemoveFromAlbum(item.id) },
-                                modifier = Modifier.align(Alignment.TopEnd)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.Black.copy(alpha = 0.55f),
-                                    modifier = Modifier.size(28.dp)
+                            is GalleryRow.Item -> {
+                                val item = row.media
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(cornerStyle.radius))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .clickable {
+                                            if (onOpenMediaItem != null) {
+                                                onOpenMediaItem(item, sortedItems)
+                                            } else {
+                                                onOpenItem(row.globalIndex)
+                                            }
+                                        }
+                                        .testTag("album_tile_${item.id}")
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
-                                            contentDescription = stringResource(R.string.album_remove_from),
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                    SubcomposeAsyncImage(
+                                        model = remember(item.uri, item.isVideo) {
+                                            ImageRequest.Builder(context)
+                                                .data(item.uri)
+                                                .size(360)
+                                                .apply { if (item.isVideo) videoFrameMillis(500) }
+                                                .build()
+                                        },
+                                        contentDescription = item.displayName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                        error = {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                                Icon(Icons.Outlined.BrokenImage, contentDescription = null)
+                                            }
+                                        }
+                                    )
+                                    if (onRemoveFromAlbum != null) {
+                                        IconButton(
+                                            onClick = { onRemoveFromAlbum(item.id) },
+                                            modifier = Modifier.align(Alignment.TopEnd)
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.Black.copy(alpha = 0.55f),
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.DeleteOutline,
+                                                        contentDescription = stringResource(R.string.album_remove_from),
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+                DateScrollbar(
+                    gridState = albumGridState,
+                    rows = albumRows,
+                    topPaddingDp = 8,
+                    bottomPaddingDp = 24,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
             }
         }
     }

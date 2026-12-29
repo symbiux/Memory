@@ -15,7 +15,8 @@ sealed interface GalleryRow {
         val title: String,
         val subtitle: String? = null,
         val placeLabel: String? = null,
-        val memberIds: List<Long> = emptyList()
+        val memberIds: List<Long> = emptyList(),
+        val localDate: LocalDate? = null
     ) : GalleryRow {
         override val stableKey: String = "header_$id"
     }
@@ -34,6 +35,17 @@ object MediaDateGrouper {
     private val shortDateFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
     private val monthYearFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
     private val fullDateFormatter = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.getDefault())
+    private val scrollbarDateFormatter = DateTimeFormatter.ofPattern("d-MMM-yy", Locale.ENGLISH)
+
+    // Single canonical order shared by gallery grids, albums, search results, and viewer.
+    val MEDIA_COMPARATOR: Comparator<MediaItem> =
+        compareByDescending<MediaItem> { it.dateMillis }.thenByDescending { it.id }
+
+    fun sortCanonical(items: List<MediaItem>): List<MediaItem> =
+        items.sortedWith(MEDIA_COMPARATOR)
+
+    fun formatScrollbarDate(date: LocalDate?): String =
+        date?.format(scrollbarDateFormatter) ?: "Unknown"
 
     fun groupByDayMonthYear(
         items: List<MediaItem>,
@@ -45,7 +57,7 @@ object MediaDateGrouper {
     ): List<GalleryRow> {
         if (items.isEmpty()) return emptyList()
 
-        val sorted = items.sortedByDescending { it.dateMillis }
+        val sorted = sortCanonical(items)
         val result = ArrayList<GalleryRow>(sorted.size + 32)
         val bucketMap = LinkedHashMap<String, MutableList<Pair<Int, MediaItem>>>()
         val bucketDate = HashMap<String, LocalDate>()
@@ -93,7 +105,8 @@ object MediaDateGrouper {
                     title = title,
                     subtitle = subtitle,
                     placeLabel = topPlace,
-                    memberIds = pairs.map { it.second.id }
+                    memberIds = pairs.map { it.second.id },
+                    localDate = if (isUnknown) null else date
                 )
             )
             pairs.forEach { (globalIdx, media) ->
@@ -111,7 +124,7 @@ object MediaDateGrouper {
     ): List<GalleryRow> {
         if (items.isEmpty()) return emptyList()
 
-        val sorted = items.sortedByDescending { it.dateMillis }
+        val sorted = sortCanonical(items)
         val grouped = LinkedHashMap<String, MutableList<Pair<Int, MediaItem>>>()
         sorted.forEachIndexed { index, item ->
             val city = placeNames[item.id]?.takeIf { it.isNotBlank() } ?: unknownLocationLabel

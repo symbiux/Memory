@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -110,7 +111,9 @@ fun VaultUnlockScreen(
     onUnlockPin: (String) -> Unit,
     onUnlockRecovery: (String) -> Unit,
     onClearError: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    fingerprintEnabled: Boolean = false,
+    onBiometricUnlock: (() -> Unit)? = null
 ) {
     VaultSecureFlagEffect()
     BackHandler(onBack = onClose)
@@ -526,20 +529,43 @@ fun VaultUnlockScreen(
                     Spacer(modifier = Modifier.height(18.dp))
 
                     if (mode == VaultAuthMode.UNLOCK_PIN) {
-                        TextButton(
-                            onClick = {
-                                onClearError()
-                                mode = VaultAuthMode.ENTER_RECOVERY
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("vault_use_recovery_button")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.vault_use_recovery),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White.copy(alpha = 0.85f)
-                            )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (fingerprintEnabled && onBiometricUnlock != null) {
+                                TextButton(
+                                    onClick = onBiometricUnlock,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("vault_biometric_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Fingerprint,
+                                        contentDescription = null,
+                                        tint = VaultDotStroke,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.vault_use_fingerprint),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = VaultDotStroke
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    onClearError()
+                                    mode = VaultAuthMode.ENTER_RECOVERY
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("vault_use_recovery_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.vault_use_recovery),
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                            }
                         }
                     } else {
                         Spacer(modifier = Modifier.height(48.dp))

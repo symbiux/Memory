@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,7 +83,8 @@ fun VaultScreen(
     onCreateLockedAlbum: (String) -> Unit,
     onMoveOutItem: (VaultItemEntity) -> Unit,
     onAddPhotosAndVideos: () -> Unit,
-    onLockAndExit: () -> Unit
+    onLockAndExit: () -> Unit,
+    onOpenVaultSettings: () -> Unit = {}
 ) {
     VaultSecureFlagEffect()
     BackHandler(onBack = onLockAndExit)
@@ -119,6 +121,24 @@ fun VaultScreen(
                         color = Color.White,
                         modifier = Modifier.weight(1f)
                     )
+                    Surface(
+                        onClick = onOpenVaultSettings,
+                        shape = CircleShape,
+                        color = VaultCardDark,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("vault_settings_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = stringResource(R.string.cd_vault_settings),
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
                     Surface(
                         onClick = onLockAndExit,
                         shape = CircleShape,
