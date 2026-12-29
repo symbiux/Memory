@@ -15,10 +15,14 @@ import com.symbiux.memory.data.albums.AlbumClassifier
 import com.symbiux.memory.data.albums.AutoAlbumSummary
 import com.symbiux.memory.data.albums.EventStoriesGenerator
 import com.symbiux.memory.data.albums.EventStory
+import com.symbiux.memory.data.backup.BackupResult
+import com.symbiux.memory.data.backup.EncryptedBackupManager
+import com.symbiux.memory.data.backup.RestoreResult
 import com.symbiux.memory.data.cleanup.CleanupScanResult
 import com.symbiux.memory.data.cleanup.CleanupScanner
 import com.symbiux.memory.data.cleanup.EventSuggestion
 import com.symbiux.memory.data.cleanup.NewPhotosOrganizer
+import com.symbiux.memory.data.settings.AppIconOption
 import com.symbiux.memory.data.db.AlbumEntity
 import com.symbiux.memory.data.db.AlbumMediaEntity
 import com.symbiux.memory.data.db.MediaPlaceEntity
@@ -158,6 +162,19 @@ class MemoryViewModel(
     private val dismissedEventFingerprints: StateFlow<Set<String>> = activeRepository
         .flatMapLatest { repo -> repo?.dismissedEventFingerprints ?: flowOf(emptySet()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    // Phase 7: App icon & Encrypted backup status.
+    val appIconOption: StateFlow<AppIconOption> = activeRepository
+        .flatMapLatest { repo -> repo?.appIconOption ?: flowOf(AppIconOption.PHOTO_STACK) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppIconOption.PHOTO_STACK)
+
+    val lastBackupMillis: StateFlow<Long> = activeRepository
+        .flatMapLatest { repo -> repo?.lastBackupMillis ?: flowOf(0L) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
+
+    val lastBackupCount: StateFlow<Int> = activeRepository
+        .flatMapLatest { repo -> repo?.lastBackupCount ?: flowOf(0) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     private var cleanupJob: Job? = null
     private val _cleanupResult = MutableStateFlow(CleanupScanResult())
@@ -792,6 +809,46 @@ class MemoryViewModel(
             repo.addItemsToAlbum(newId, items)
             withContext(Dispatchers.Main) { onCreated(items.size) }
         }
+    }
+
+    // --- Phase 7: App icon & Encrypted Backup ---
+
+    fun setAppIconOption(option: AppIconOption) {
+        viewModelScope.launch { activeRepository.value?.setAppIconOption(option) }
+    }
+
+    suspend fun createEncryptedBackup(
+        targetUri: Uri,
+        passphrase: String,
+        fileNameHint: String
+    ): BackupResult {
+        val repo = activeRepository.value
+            ?: return BackupResult.Failed("Encrypted storage is not ready yet.")
+        val manager = EncryptedBackupManager(getApplication(), repo)
+        return manager.createBackup(
+            targetUri = targetUri,
+            passphrase = passphrase,
+            vaultMasterKey = vaultMasterKey,
+            fileNameHint = fileNameHint
+        )
+    }
+
+    suspend fun restoreEncryptedBackup(
+        sourceUri: Uri,
+        passphrase: String
+    ): RestoreResult {
+        val repo = activeRepository.value
+            ?: return RestoreResult.Failed("Encrypted storage is not ready yet.")
+        val manager = EncryptedBackupManager(getApplication(), repo)
+        val result = manager.restoreBackup(
+            sourceUri = sourceUri,
+            passphrase = passphrase,
+            vaultMasterKey = vaultMasterKey
+        )
+        if (result is RestoreResult.Success) {
+            reloadMedia()
+        }
+        return result
     }
 
     override fun onCleared() {

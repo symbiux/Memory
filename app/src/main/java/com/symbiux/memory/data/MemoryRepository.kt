@@ -16,6 +16,7 @@ import com.symbiux.memory.data.db.VaultAlbumEntity
 import com.symbiux.memory.data.db.VaultDao
 import com.symbiux.memory.data.db.VaultItemEntity
 import com.symbiux.memory.data.media.MediaItem
+import com.symbiux.memory.data.settings.AppIconOption
 import com.symbiux.memory.ui.theme.AccentOption
 import com.symbiux.memory.ui.theme.CustomizeSettings
 import com.symbiux.memory.ui.theme.ThemeMode
@@ -155,6 +156,14 @@ class MemoryRepository(
         .map { raw ->
             raw?.split("\n")?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()
         }
+
+    // Phase 7: App icon preference and last verified encrypted backup summary.
+    val appIconOption: Flow<AppIconOption> = dao.observePreference(KEY_APP_ICON)
+        .map { AppIconOption.fromKey(it) }
+    val lastBackupMillis: Flow<Long> = dao.observePreference(KEY_LAST_BACKUP_AT)
+        .map { it?.toLongOrNull() ?: 0L }
+    val lastBackupCount: Flow<Int> = dao.observePreference(KEY_LAST_BACKUP_COUNT)
+        .map { it?.toIntOrNull() ?: 0 }
 
     suspend fun getThemeMode(): ThemeMode = ThemeMode.fromKey(dao.getPreference(KEY_THEME_MODE))
     suspend fun getAccentOption(): AccentOption = AccentOption.fromKey(dao.getPreference(KEY_ACCENT))
@@ -382,6 +391,43 @@ class MemoryRepository(
         dao.putPreference(AppPreferenceEntity(KEY_DISMISSED_EVENTS, trimmed, System.currentTimeMillis()))
     }
 
+    // --- Phase 7: App icon & Encrypted Backup ---
+
+    suspend fun setAppIconOption(option: AppIconOption) {
+        dao.putPreference(AppPreferenceEntity(KEY_APP_ICON, option.storageKey, System.currentTimeMillis()))
+    }
+
+    suspend fun recordBackupCompleted(timestampMillis: Long, itemCount: Int) {
+        dao.putPreference(AppPreferenceEntity(KEY_LAST_BACKUP_AT, timestampMillis.toString(), timestampMillis))
+        dao.putPreference(AppPreferenceEntity(KEY_LAST_BACKUP_COUNT, itemCount.toString(), timestampMillis))
+    }
+
+    suspend fun exportSafePreferences(): Map<String, String> =
+        dao.getAllPreferences()
+            .filter { it.key in BACKUP_SAFE_PREF_KEYS }
+            .associate { it.key to it.value }
+
+    suspend fun importSafePreferences(values: Map<String, String>): Int {
+        val now = System.currentTimeMillis()
+        var count = 0
+        values.forEach { (key, value) ->
+            if (key in BACKUP_SAFE_PREF_KEYS) {
+                dao.putPreference(AppPreferenceEntity(key, value, now))
+                count++
+            }
+        }
+        return count
+    }
+
+    suspend fun getAllFavourites(): List<FavouriteEntity> = favouriteDao.getAllFavourites()
+    suspend fun getAllAlbums(): List<AlbumEntity> = albumDao?.getAlbums().orEmpty()
+    suspend fun getAllAlbumMedia(): List<AlbumMediaEntity> = albumDao?.getAllAlbumMedia().orEmpty()
+    suspend fun insertAlbumLinksRaw(links: List<AlbumMediaEntity>) {
+        if (links.isNotEmpty()) albumDao?.insertAlbumMedia(links)
+    }
+    suspend fun getAllVaultAlbums(): List<VaultAlbumEntity> = vaultDao?.getVaultAlbums().orEmpty()
+    suspend fun getLockedVaultItems(): List<VaultItemEntity> = vaultDao?.getLockedItems().orEmpty()
+
     companion object {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_ACCENT = "accent_option"
@@ -400,6 +446,27 @@ class MemoryRepository(
         const val KEY_REMOVE_ORIGINALS_AFTER_BACKUP = "encrypt_remove_originals_after_backup"
         const val KEY_AUTO_CLEAN_EXACT = "cleanup_auto_clean_exact_copies"
         const val KEY_DISMISSED_EVENTS = "new_photos_dismissed_events"
+        const val KEY_APP_ICON = "app_icon_option"
+        const val KEY_LAST_BACKUP_AT = "backup_last_completed_at"
+        const val KEY_LAST_BACKUP_COUNT = "backup_last_item_count"
         const val CURRENT_GUIDE_VERSION = 2
+
+        // Explicit allow-list so Vault PIN hashes, salts, recovery codes, or raw keys are never exported.
+        val BACKUP_SAFE_PREF_KEYS: Set<String> = setOf(
+            KEY_THEME_MODE,
+            KEY_ACCENT,
+            KEY_PHOTOS_PER_ROW,
+            KEY_CORNER_STYLE,
+            KEY_SHOW_PLACE_NAMES,
+            KEY_SHOW_VIDEO_LENGTH,
+            KEY_AUTO_ENCRYPT_NEW,
+            KEY_ENCRYPT_CAMERA,
+            KEY_ENCRYPT_WHATSAPP,
+            KEY_ENCRYPT_DOWNLOADS,
+            KEY_REMOVE_ORIGINALS_AFTER_BACKUP,
+            KEY_AUTO_CLEAN_EXACT,
+            KEY_DISMISSED_EVENTS,
+            KEY_APP_ICON
+        )
     }
 }

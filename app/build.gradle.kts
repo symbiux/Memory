@@ -36,8 +36,8 @@ android {
     // Android 11 minimum, as specified.
     minSdk = 30
     targetSdk = 37
-    versionCode = 7
-    versionName = "0.7.0-phase6"
+    versionCode = 9
+    versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

@@ -42,6 +42,9 @@ interface MemoryCoreDao {
     @Query("SELECT COUNT(*) FROM db_check_entries")
     fun observeCheckCount(): Flow<Int>
 
+    @Query("SELECT * FROM app_preferences")
+    suspend fun getAllPreferences(): List<AppPreferenceEntity>
+
     @Insert
     suspend fun insertCheckEntry(entry: DbCheckEntryEntity)
 }
@@ -64,6 +67,9 @@ interface FavouriteDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFavourite(entity: FavouriteEntity)
+
+    @Query("SELECT * FROM favourites")
+    suspend fun getAllFavourites(): List<FavouriteEntity>
 
     @Query("DELETE FROM favourites WHERE mediaId = :mediaId")
     suspend fun deleteFavourite(mediaId: Long)
@@ -119,6 +125,9 @@ interface AlbumDao {
 
     @Query("SELECT * FROM album_media ORDER BY addedAtMillis DESC")
     fun observeAllAlbumMedia(): Flow<List<AlbumMediaEntity>>
+
+    @Query("SELECT * FROM album_media ORDER BY addedAtMillis DESC")
+    suspend fun getAllAlbumMedia(): List<AlbumMediaEntity>
 
     @Query("SELECT mediaId FROM album_media WHERE albumId = :albumId ORDER BY addedAtMillis DESC")
     fun observeMediaIdsInAlbum(albumId: Long): Flow<List<Long>>
@@ -260,6 +269,9 @@ data class VaultItemEntity(
 interface VaultDao {
     @Query("SELECT * FROM vault_albums ORDER BY createdAtMillis ASC")
     fun observeVaultAlbums(): Flow<List<VaultAlbumEntity>>
+
+    @Query("SELECT * FROM vault_albums ORDER BY createdAtMillis ASC")
+    suspend fun getVaultAlbums(): List<VaultAlbumEntity>
 
     @Insert
     suspend fun insertVaultAlbum(album: VaultAlbumEntity): Long

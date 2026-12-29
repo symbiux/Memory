@@ -30,14 +30,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,11 +60,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.symbiux.memory.data.settings.AppIconOption
 import com.symbiux.memory.ui.components.CircularBackHeader
 
 // Dedicated About screen matching 27-About mockup.
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(
+    selectedIcon: AppIconOption = AppIconOption.PHOTO_STACK,
     onOpenLicences: () -> Unit,
     onBack: () -> Unit,
     onShowMessage: (text: String, actionLabel: String?, onAction: (() -> Unit)?) -> Unit
@@ -63,6 +75,7 @@ fun AboutScreen(
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val copiedMsg = stringResource(R.string.about_copied_msg)
+    var showWhatsNew by remember { mutableStateOf(false) }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -101,19 +114,11 @@ fun AboutScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(vertical = 28.dp, horizontal = 20.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            color = Color(0xFF101820),
-                            modifier = Modifier.size(86.dp)
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_memory_logo),
-                                contentDescription = stringResource(R.string.cd_memory_logo),
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(24.dp))
-                            )
-                        }
+                        AppIconArtwork(
+                            option = selectedIcon,
+                            size = 86.dp,
+                            cornerRadius = 24.dp
+                        )
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
                             text = stringResource(R.string.app_name),
@@ -187,9 +192,7 @@ fun AboutScreen(
                             title = stringResource(R.string.about_whats_new),
                             subtitle = stringResource(R.string.about_whats_new_subtitle),
                             testTag = "about_whats_new_row",
-                            onClick = {
-                                onShowMessage(context.getString(R.string.about_whats_new_subtitle), null, null)
-                            }
+                            onClick = { showWhatsNew = true }
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
                         AboutActionRow(
@@ -204,6 +207,69 @@ fun AboutScreen(
             }
 
             item { Spacer(modifier = Modifier.height(24.dp)) }
+        }
+    }
+
+    if (showWhatsNew) {
+        val sheetState = rememberModalBottomSheetState()
+        val items = listOf(
+            stringResource(R.string.whats_new_item_1),
+            stringResource(R.string.whats_new_item_2),
+            stringResource(R.string.whats_new_item_3),
+            stringResource(R.string.whats_new_item_4),
+            stringResource(R.string.whats_new_item_5),
+            stringResource(R.string.whats_new_item_6)
+        )
+        ModalBottomSheet(
+            onDismissRequest = { showWhatsNew = false },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 28.dp)
+                    .testTag("whats_new_sheet")
+            ) {
+                Text(
+                    text = stringResource(R.string.whats_new_title),
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                items.forEach { bullet ->
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 2.dp).size(18.dp)
+                        )
+                        Text(
+                            text = bullet,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Button(
+                    onClick = { showWhatsNew = false },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("whats_new_done_button")
+                ) {
+                    Text(stringResource(R.string.action_done), fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }

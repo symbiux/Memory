@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -49,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.symbiux.memory.data.settings.AppIconOption
 import com.symbiux.memory.ui.components.CircularBackHeader
 import com.symbiux.memory.ui.theme.AccentOption
 import com.symbiux.memory.ui.theme.CustomizeSettings
@@ -68,7 +72,9 @@ fun CustomizeScreen(
     onToggleShowVideoLength: (Boolean) -> Unit,
     onReset: () -> Unit,
     onBack: () -> Unit,
-    onShowMessage: (text: String) -> Unit
+    onShowMessage: (text: String) -> Unit,
+    selectedIcon: AppIconOption = AppIconOption.PHOTO_STACK,
+    onOpenAppIcon: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val isDark = LocalIsDarkTheme.current
@@ -252,6 +258,44 @@ fun CustomizeScreen(
                         onCheckedChange = onToggleShowVideoLength,
                         testTag = "switch_show_video_length"
                     )
+                }
+            }
+
+            // App icon picker entry matching 30-App-icon-options.
+            item {
+                Surface(
+                    onClick = onOpenAppIcon,
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("customize_app_icon_row")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+                    ) {
+                        AppIconArtwork(option = selectedIcon, size = 48.dp, cornerRadius = 14.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.app_icon_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = selectedIcon.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 

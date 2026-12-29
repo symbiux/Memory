@@ -23,7 +23,7 @@
     <string name="empty_places_title">No places yet</string>
     <string name="empty_places_body">Photos with GPS location tags will appear grouped by city here. Everything stays offline.</string>
     <string name="empty_share_title">Private sharing</string>
-    <string name="empty_share_body">Encrypted phone-to-phone photo sharing arrives in Phase 3.</string>
+    <string name="empty_share_body">Send photos and videos directly between phones using Nearby sharing. Locked end to end with no internet.</string>
 
     <!-- Common actions -->
     <string name="action_undo">Undo</string>
@@ -103,7 +103,7 @@
     <string name="about_copy_details_subtitle">Useful when reporting a problem</string>
     <string name="about_copied_msg">Version details copied</string>
     <string name="about_whats_new">What\'s new</string>
-    <string name="about_whats_new_subtitle">Photo &amp; video editor, Clean up, Vault &amp; Stories</string>
+    <string name="about_whats_new_subtitle">Memory 1.0.0 · Private offline gallery</string>
     <string name="about_licences">Licences</string>
     <string name="about_licences_subtitle">Memory and the software it uses</string>
     <string name="about_icon_reminder">Using Photo stack icon. Replace res/drawable/ic_memory_logo.xml if you want to swap in a custom SVG.</string>
@@ -119,7 +119,7 @@
     <!-- Key / database error screen -->
     <string name="db_error_title">Could not open encrypted storage</string>
     <string name="db_error_body">Memory did not recreate or erase your database. Its encryption key could not be unlocked.</string>
-    <string name="db_error_hint">Try again after unlocking your phone. If this keeps happening after restoring a device, reinstall or wait for Phase 6 backup restore.</string>
+    <string name="db_error_hint">Try again after unlocking your phone. If this keeps happening after restoring a device, restore from your encrypted backup file (.membackup) or reinstall.</string>
 
     <!-- First-time guide -->
     <string name="guide_step_counter">%1$d of %2$d</string>
@@ -506,4 +506,53 @@
     <string name="editor_eraser_apply">Erase</string>
     <string name="editor_video_trim_length">Length: %1$s</string>
     <string name="editor_video_speed_note">Speed, crop, and text stay in preview; saved copy applies trim and rotation losslessly offline.</string>
+
+    <!-- Phase 7: Encrypted backup, App permissions & App icon -->
+    <string name="backup_title">Encrypted backup</string>
+    <string name="backup_row_subtitle_none">Not done. Uninstalling loses everything.</string>
+    <string name="backup_row_subtitle_count">Last backup saved (%1$d items)</string>
+    <string name="backup_status_none_title">No backup yet</string>
+    <string name="backup_status_none_sub">Uninstalling Memory deletes your Vault, albums, and settings.</string>
+    <string name="backup_status_done_title">Backup saved</string>
+    <string name="backup_status_done_sub">%1$s · %2$d items verified</string>
+    <string name="backup_create_heading">Create encrypted backup</string>
+    <string name="backup_vault_included_note">Vault is unlocked: %1$d locked items, custom albums, favourites, and settings will be included.</string>
+    <string name="backup_vault_locked_note">Backs up custom albums, favourites, and settings. Pull down on Photos to unlock Vault first if you want locked items included.</string>
+    <string name="backup_passphrase_label">Passphrase (8+ characters)</string>
+    <string name="backup_confirm_passphrase_label">Confirm passphrase</string>
+    <string name="backup_toggle_passphrase">Show or hide passphrase</string>
+    <string name="backup_save_cta">Save backup file</string>
+    <string name="backup_restore_heading">Restore from backup</string>
+    <string name="backup_restore_body">Enter the passphrase used when creating the backup. Files are checked with AES-256-GCM and SHA-256 before anything changes.</string>
+    <string name="backup_restore_cta">Choose backup file</string>
+    <string name="backup_security_note">Encrypted offline with Argon2id and AES-256-GCM. Memory never saves your passphrase, PIN, or recovery code inside the backup or sends anything online.</string>
+
+    <string name="perms_internet_title">No internet access</string>
+    <string name="perms_internet_body">Memory blocks android.permission.INTERNET at build time so nothing can ever be uploaded.</string>
+    <string name="perms_photos_title">Photos &amp; videos</string>
+    <string name="perms_photos_reason">Shows local photos and videos stored on this phone.</string>
+    <string name="perms_location_title">Media location</string>
+    <string name="perms_location_reason">Reads GPS tags inside local photos for the offline Places album.</string>
+    <string name="perms_nearby_title">Nearby sharing</string>
+    <string name="perms_nearby_reason">Bluetooth and local Wi-Fi Direct for phone-to-phone sharing.</string>
+    <string name="perms_camera_title">Camera</string>
+    <string name="perms_camera_reason">Used strictly to scan the receiver\'s pairing QR code.</string>
+    <string name="perms_status_allowed">Allowed</string>
+    <string name="perms_status_partial">Selected</string>
+    <string name="perms_status_off">Off</string>
+
+    <string name="app_icon_title">App icon</string>
+    <string name="app_icon_your_choice">Your choice</string>
+    <string name="app_icon_home_preview">On the home screen</string>
+    <string name="app_icon_saved_msg">Icon set to %1$s</string>
+    <string name="app_icon_preview_note">Updates immediately inside Memory and About. The home-screen shortcut stays on Photo stack so the launcher stays reliable.</string>
+
+    <!-- Release 1.0.0 What's new sheet -->
+    <string name="whats_new_title">What\'s new in 1.0.0</string>
+    <string name="whats_new_item_1">Fast offline gallery with dark &amp; light themes, Stories, Places, and 60-day Trash</string>
+    <string name="whats_new_item_2">End-to-end encrypted phone-to-phone sharing with QR pairing and Share app</string>
+    <string name="whats_new_item_3">Hidden Private Vault (pull down on Photos) protected by Argon2id &amp; AES-256-GCM</string>
+    <string name="whats_new_item_4">Clean up duplicates/blurry shots and Organize new photos into event albums</string>
+    <string name="whats_new_item_5">Photo &amp; video editor with offline Eraser, Crop, Filters, Text, and lossless Trim</string>
+    <string name="whats_new_item_6">Encrypted .membackup export/restore, App permissions audit, and 4 App icon styles</string>
 </resources>

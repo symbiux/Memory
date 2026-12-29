@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Shield
@@ -73,9 +74,13 @@ fun SettingsAndAboutScreen(
     onOpenNewPhotos: () -> Unit = {},
     onOpenTrash: () -> Unit,
     onOpenEncryption: () -> Unit = {},
+    onOpenBackup: () -> Unit = {},
+    onOpenPermissions: () -> Unit = {},
     onOpenShareApp: () -> Unit = {},
     onOpenAbout: () -> Unit,
     onOpenDebugNearby: () -> Unit,
+    lastBackupMillis: Long = 0L,
+    lastBackupCount: Int = 0,
     onBack: () -> Unit,
     onShowMessage: (text: String, actionLabel: String?, onAction: (() -> Unit)?) -> Unit
 ) {
@@ -198,7 +203,7 @@ fun SettingsAndAboutScreen(
                 SettingsGroupCard {
                     Column {
                         SettingsRow(
-                            icon = Icons.Outlined.Shield,
+                            icon = Icons.Outlined.Lock,
                             title = stringResource(R.string.encryption_row_title),
                             subtitle = stringResource(R.string.encryption_row_subtitle),
                             testTag = "settings_encryption_row",
@@ -206,12 +211,23 @@ fun SettingsAndAboutScreen(
                         )
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
                         SettingsRow(
+                            icon = Icons.Outlined.Download,
+                            title = stringResource(R.string.backup_title),
+                            subtitle = if (lastBackupMillis <= 0L) {
+                                stringResource(R.string.backup_row_subtitle_none)
+                            } else {
+                                stringResource(R.string.backup_row_subtitle_count, lastBackupCount)
+                            },
+                            testTag = "settings_backup_row",
+                            onClick = onOpenBackup
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp))
+                        SettingsRow(
                             icon = Icons.Outlined.Shield,
                             title = stringResource(R.string.settings_permissions_title),
                             subtitle = stringResource(R.string.settings_permissions_subtitle),
-                            showChevron = false,
                             testTag = "settings_internet_row",
-                            onClick = onOpenAbout
+                            onClick = onOpenPermissions
                         )
                     }
                 }
@@ -241,75 +257,73 @@ fun SettingsAndAboutScreen(
                 }
             }
 
-            // Phase 0 encrypted DB check card preserved cleanly at bottom for verification.
-            item {
-                SettingsGroupHeader(stringResource(R.string.settings_section_storage))
-                SettingsGroupCard {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(20.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            // Debug-only verification tools (omitted in release builds so Settings matches the clean final design).
+            if (DebugToolsProvider.isAvailable) {
+                item {
+                    SettingsGroupHeader(stringResource(R.string.settings_section_storage))
+                    SettingsGroupCard {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(20.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Lock,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.storage_status_title),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                )
-                                Text(
-                                    text = stringResource(R.string.storage_entries_count, checkEntryCount),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        OutlinedTextField(
-                            value = draftNote,
-                            onValueChange = { draftNote = it },
-                            label = { Text(stringResource(R.string.storage_note_label)) },
-                            placeholder = { Text(stringResource(R.string.storage_note_hint)) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("db_check_note_input")
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.End,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Button(
-                                onClick = {
-                                    val previous = savedTestNote
-                                    val next = draftNote.trim()
-                                    onSaveTestNote(next)
-                                    onShowMessage(
-                                        if (next.isEmpty()) noteClearedMsg else noteSavedMsg,
-                                        undoLabel
-                                    ) { onSaveTestNote(previous) }
-                                },
-                                shape = RoundedCornerShape(50),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("db_check_save_button")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Text(stringResource(R.string.action_save))
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.storage_status_title),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.storage_entries_count, checkEntryCount),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = draftNote,
+                                onValueChange = { draftNote = it },
+                                label = { Text(stringResource(R.string.storage_note_label)) },
+                                placeholder = { Text(stringResource(R.string.storage_note_hint)) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("db_check_note_input")
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.End,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val previous = savedTestNote
+                                        val next = draftNote.trim()
+                                        onSaveTestNote(next)
+                                        onShowMessage(
+                                            if (next.isEmpty()) noteClearedMsg else noteSavedMsg,
+                                            undoLabel
+                                        ) { onSaveTestNote(previous) }
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("db_check_save_button")
+                                ) {
+                                    Text(stringResource(R.string.action_save))
+                                }
                             }
                         }
                     }
                 }
-            }
-
-            // Debug-only Nearby 100 MB test (omitted in release builds).
-            if (DebugToolsProvider.isAvailable) {
                 item {
                     SettingsGroupHeader(stringResource(R.string.settings_section_debug))
                     SettingsGroupCard {

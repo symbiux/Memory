@@ -64,9 +64,12 @@ import com.symbiux.memory.ui.screens.AboutScreen
 import com.symbiux.memory.ui.screens.AlbumDetailScreen
 import com.symbiux.memory.ui.screens.AlbumPickerSheet
 import com.symbiux.memory.ui.screens.AlbumsScreen
+import com.symbiux.memory.ui.screens.AppIconScreen
+import com.symbiux.memory.ui.screens.AppPermissionsScreen
 import com.symbiux.memory.ui.screens.CleanUpScreen
 import com.symbiux.memory.ui.screens.CustomizeScreen
 import com.symbiux.memory.ui.screens.DatabaseErrorScreen
+import com.symbiux.memory.ui.screens.EncryptedBackupScreen
 import com.symbiux.memory.ui.screens.EncryptionSettingsScreen
 import com.symbiux.memory.ui.screens.FirstTimeGuideScreen
 import com.symbiux.memory.ui.screens.GalleryScreen
@@ -102,8 +105,11 @@ enum class AppRoute {
     VAULT_UNLOCK,
     VAULT_HOME,
     ENCRYPTION,
+    BACKUP,
+    PERMISSIONS,
     SETTINGS,
     CUSTOMIZE,
+    APP_ICON,
     TRASH,
     ABOUT,
     LICENCES,
@@ -201,6 +207,9 @@ private fun MemoryMainContent(
     val cleanupScanTotal by viewModel.cleanupScanTotal.collectAsStateWithLifecycle()
     val autoCleanExactCopies by viewModel.autoCleanExactCopies.collectAsStateWithLifecycle()
     val eventSuggestions by viewModel.eventSuggestions.collectAsStateWithLifecycle()
+    val appIconOption by viewModel.appIconOption.collectAsStateWithLifecycle()
+    val lastBackupMillis by viewModel.lastBackupMillis.collectAsStateWithLifecycle()
+    val lastBackupCount by viewModel.lastBackupCount.collectAsStateWithLifecycle()
     val activeFilter by viewModel.activeFilter.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
@@ -738,10 +747,36 @@ private fun MemoryMainContent(
                 )
             }
 
+            AppRoute.BACKUP -> EncryptedBackupScreen(
+                lastBackupMillis = lastBackupMillis,
+                lastBackupCount = lastBackupCount,
+                vaultUnlocked = vaultUnlocked,
+                lockedVaultCount = vaultLockedItems.size,
+                onCreateBackup = viewModel::createEncryptedBackup,
+                onRestoreBackup = viewModel::restoreEncryptedBackup,
+                onShowMessage = { msg -> messageState.show(msg) },
+                onBack = { currentRoute = AppRoute.SETTINGS }
+            )
+
+            AppRoute.PERMISSIONS -> AppPermissionsScreen(
+                onBack = { currentRoute = AppRoute.SETTINGS }
+            )
+
+            AppRoute.APP_ICON -> AppIconScreen(
+                selectedIcon = appIconOption,
+                onSelectIcon = { option ->
+                    viewModel.setAppIconOption(option)
+                    messageState.show(context.getString(R.string.app_icon_saved_msg, option.title))
+                },
+                onBack = { currentRoute = AppRoute.CUSTOMIZE }
+            )
+
             AppRoute.SETTINGS -> SettingsAndAboutScreen(
                 trashCount = activeTrashItems.size,
                 savedTestNote = testNote,
                 checkEntryCount = checkEntryCount,
+                lastBackupMillis = lastBackupMillis,
+                lastBackupCount = lastBackupCount,
                 onSaveTestNote = viewModel::saveTestNote,
                 onOpenCustomize = { currentRoute = AppRoute.CUSTOMIZE },
                 onOpenCleanUp = {
@@ -751,6 +786,8 @@ private fun MemoryMainContent(
                 onOpenNewPhotos = { currentRoute = AppRoute.NEW_PHOTOS },
                 onOpenTrash = { currentRoute = AppRoute.TRASH },
                 onOpenEncryption = { currentRoute = AppRoute.ENCRYPTION },
+                onOpenBackup = { currentRoute = AppRoute.BACKUP },
+                onOpenPermissions = { currentRoute = AppRoute.PERMISSIONS },
                 onOpenShareApp = { currentRoute = AppRoute.SHARE_APP },
                 onOpenAbout = { currentRoute = AppRoute.ABOUT },
                 onOpenDebugNearby = { currentRoute = AppRoute.DEBUG_NEARBY },
@@ -762,6 +799,8 @@ private fun MemoryMainContent(
 
             AppRoute.CUSTOMIZE -> CustomizeScreen(
                 settings = customize,
+                selectedIcon = appIconOption,
+                onOpenAppIcon = { currentRoute = AppRoute.APP_ICON },
                 onSelectAccent = viewModel::setAccentOption,
                 onSelectTheme = viewModel::setThemeMode,
                 onSelectPhotosPerRow = viewModel::setPhotosPerRow,
@@ -798,6 +837,7 @@ private fun MemoryMainContent(
             )
 
             AppRoute.ABOUT -> AboutScreen(
+                selectedIcon = appIconOption,
                 onOpenLicences = { currentRoute = AppRoute.LICENCES },
                 onBack = { currentRoute = AppRoute.SETTINGS },
                 onShowMessage = { text, actionLabel, onAction ->
